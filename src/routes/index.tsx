@@ -98,7 +98,7 @@ function Dashboard() {
           return next;
         });
         const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-        setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ Target dimuat · ${ids.length ? `${ids.length} salesman (${ids.join(", ")})` : "hanya baris total"} · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}` : x))); return;
+        setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${ids.length ? `${ids.length} salesman & Total Depo` : "Total Depo"} target 2026 dimuat · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}` : x))); return;
       }
       const rows = typeof src === "string" ? await fetchDms(src) : await parseDms(src);
       const n = partsRef.current.map((x, j) => (j === i ? rows : x));
