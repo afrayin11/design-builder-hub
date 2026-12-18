@@ -117,7 +117,10 @@ function Dashboard() {
       if (d.repsV === 7 && Array.isArray(d.selected)) { const ok = d.selected.filter((s: string) => REPS.some((r) => r.id === s)); if (ok.length) setSelected(ok); }
       if (d.targetAdj) setTargetAdj(d.targetAdj);
       if (d.v === 2) { if (d.year) setYear(d.year); if (d.month != null) setMonth(d.month); if (d.cutoff) setCutoff(d.cutoff); if (d.today) setToday(d.today); }
-      if (d.targets?.length === 12) setTargets(d.targets); // exactly as saved: full Rupiah, never multiplied if (d.targetMode) setTargetMode(d.targetMode); if (d.scoped && typeof d.scoped === "object") setScoped(d.scoped);
+      // Exactly as saved: full Rupiah, never multiplied.
+      if (d.targets?.length === 12) setTargets(d.targets);
+      if (d.targetMode) setTargetMode(d.targetMode);
+      if (d.scoped && typeof d.scoped === "object") setScoped(d.scoped);
       const saved = loadSummary(); if (saved?.length) { partsRef.current = [saved, null]; setDmsParts(partsRef.current); }
       if (Array.isArray(d.sheets)) {
         setSheets(d.sheets);

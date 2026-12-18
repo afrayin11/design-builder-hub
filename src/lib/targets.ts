@@ -87,7 +87,9 @@ export function parseTargetGrid(text: unknown[][], raw: unknown[][] = text): Tar
     vals.forEach((v, i) => { t[i] = t[i]! + v; });
   }
   const groups = Object.values(by);
-  const total = groups.length ? Array.from({ length: 12 }, (_, i) => groups.reduce((a, t) => a + t[i]!, 0)) : totalRow;
+  // TOTAL KPW is the authoritative depot total (its rounding can differ from the salesman rows by Rp1).
+  // It is never added to those rows; their sum is only a fallback when the sheet has no total row.
+  const total = totalRow ?? (groups.length ? Array.from({ length: 12 }, (_, i) => groups.reduce((a, t) => a + t[i]!, 0)) : null);
   if (!total) throw new Error("Tidak ada baris target yang terbaca.");
   return { by, total };
 }

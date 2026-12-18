@@ -81,4 +81,37 @@ describe("target sheet with volume and value columns", () => {
     expect(t.by["NANANG"]![0]).toBe(230639318);
     expect(t.total[0]).toBe(967531938);
   });
+  it("reads the original seven salesman rows in columns B/C and values in H:S", () => {
+    const h = Array(20).fill("");
+    h[0] = "NO"; h[1] = "KODE SALESMAN"; h[2] = "NAMA SALESMAN"; h[3] = "TIPE SALESMAN"; h[7] = "Sales Value (in Rp) - BUDGET";
+    const mh = Array(20).fill(""), rp = Array(20).fill("");
+    mon.forEach((m, i) => { mh[7 + i] = m; rp[7 + i] = "Rp"; });
+    const r = (code: string, name: string, value: string) => {
+      const x = Array(20).fill("");
+      x[1] = code; x[2] = name;
+      mon.forEach((_, i) => { x[7 + i] = value; });
+      return x;
+    };
+    const t = parseTargetGrid([
+      [], ["TARGET SELLOUT 2026 (RTD)"], [], h, mh, rp,
+      r("SAMP", "KANTOR SAMP", "371,041,002"),
+      r("TOSAMP1", "TO BACHTIAR", "365,851,618"),
+      r("TOSAMP2", "TO EDY YUNUS", "259,469,232"),
+      r("TOSAMP3", "TO NOVITA AGUSTINA - MOT", "217,964,887"),
+      r("TOSAMP4", "TO FITRI YANI", "461,278,635"),
+      r("TOSAMP5", "NANANG - LOKMAN", "230,639,318"),
+      r("SAMPD06-MOT", "MT SAMARINDA", "965,148,521"),
+      [], r("TOTAL KPW", "", "2,871,393,213"),
+    ]);
+    expect(Object.fromEntries(Object.entries(t.by).map(([k, v]) => [k, v[0]]))).toEqual({
+      KANTOR: 371041002, BACHTIAR: 365851618, EDY: 259469232, NOVITA: 217964887,
+      OTHERS: 461278635, NANANG: 230639318, "NKA SOS": 965148521,
+    });
+    expect(t.total[0]).toBe(2871393213);
+  });
+  it("uses TOTAL KPW once as Total Depo even when salesman rows differ by rounding", () => {
+    const t = parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 100)], ["TOTAL KPW", ...mon.map(() => 99)]]);
+    expect(t.by["EDY"]![0]).toBe(100);
+    expect(t.total[0]).toBe(99);
+  });
 });
