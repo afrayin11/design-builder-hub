@@ -21,18 +21,18 @@ const n1 = (v: number) => v.toLocaleString("id-ID", { maximumFractionDigits: 1 }
 // Mock fallback converted to the DMS stock shape
 const MOCK: StockRow[] = STOCK.map((s) => {
   const rts = RTS_STOCK_GROUPS.includes(s.group), cat = rts ? "RTS" : catOfGroup(s.group);
-  return { code: s.code, name: s.name, group: s.group, pack: s.pack, ctn: s.ctn, pcs: 0, value: s.ctn * s.price, cat: cat === "LAIN" ? "PET" : cat, macro: rts ? "RTS" : "RTD" };
+  return { code: s.code, name: s.name, group: s.group, pack: s.pack, ctn: s.ctn, pcs: 0, value: s.ctn * s.price, price: s.price, nonSale: false, cat: cat === "LAIN" ? "PET" : cat, macro: rts ? "RTS" : "RTD" };
 });
 const MOCK_AVG = Object.fromEntries(STOCK.map((s) => [s.code, { a3: s.avg, a6: s.avg * 0.93 }]));
 const MOCK_BDP = Object.fromEntries(STOCK.map((s) => [s.code, s.bdp]));
 
 type C = StockRow & { avg: number; b: number; eff: number; doi: number; req: number };
-const sumRow = (list: C[]) => ({
+const sumRow = (all: C[]) => { const list = all.filter((s) => !s.nonSale); return {
   ctn: list.reduce((a, s) => a + s.ctn, 0), bdp: list.reduce((a, s) => a + s.b, 0),
   pcs: list.reduce((a, s) => a + s.pcs, 0), avg: list.reduce((a, s) => a + s.avg, 0),
   req: list.reduce((a, s) => a + s.req, 0), val: list.reduce((a, s) => a + s.value, 0),
   doi: weightedDoi(list),
-});
+}; };
 const doiDays = (d: number | null) => (d == null ? "–" : `${d.toFixed(1)} Hari`);
 
 /** BDP input keeps its text locally; the table recalculates 400 ms after typing stops, or on blur / Enter. */
@@ -88,7 +88,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
   }, [dms]);
 
   const calc = useMemo<C[]>(() => rows.map((s) => {
-    const avg = avgMap[s.code]?.[basis] ?? 0, b = bdp[s.code] ?? 0, eff = s.ctn + b;
+    const avg = s.nonSale ? 0 : (avgMap[s.code]?.[basis] ?? 0), b = bdp[s.code] ?? 0, eff = s.ctn + b;
     const doi = avg ? eff / avg : eff ? Infinity : 0;
     const req = avg ? Math.max(0, Math.round((TARGET_DOI - doi) * avg)) : 0;
     return { ...s, avg, b, eff, doi, req };
@@ -99,7 +99,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
     const groups = [...new Set(scoped.map((s) => s.group))], ql = q.toLowerCase();
     const items = scoped.filter((s) =>
       (group === "All" || s.group === group) &&
-      (status === "all" || statusOf(s.doi) === status) &&
+      (status === "all" || (!s.nonSale && statusOf(s.doi) === status)) &&
       (s.code + " " + s.name).toLowerCase().includes(ql));
     const byGroup = groups.map((g) => { const list = items.filter((s) => s.group === g); return { g, list, t: sumRow(list) }; }).filter((x) => x.list.length);
     return {
@@ -108,6 +108,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
       doiRtd: weightedDoi(calc.filter((s) => s.macro === "RTD")), doiRts: weightedDoi(calc.filter((s) => s.macro === "RTS")),
     };
   }, [calc, macro, group, status, q]);
+  const nonSaleCount = useMemo(() => rows.filter((s) => s.nonSale).length, [rows]);
   const kpis = [
     { icon: Boxes, label: "Stock On-Hand", v: `${n(K.ctn)} CTN` },
     { icon: Truck, label: "In-Transit / BDP", v: `${n(K.bdp)} CTN` },
@@ -123,7 +124,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
     <div className="space-y-6">
       <div className="flex items-end gap-4">
         <span className="font-display text-4xl font-semibold text-primary"><Package className="h-9 w-9" /></span>
-        <div><h2 className="font-display text-xl font-semibold">Monitoring Stok & DOI Depo</h2><p className="text-sm text-muted-foreground">Posisi Stok per Tanggal: <span className="font-semibold text-primary">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `File stok DMS (${stock.length} SKU)` : "Data contoh"} · AVG {dms ? "dari transaksi DMS" : "contoh"}</p></div>
+        <div><h2 className="font-display text-xl font-semibold">Monitoring Stok & DOI Depo</h2><p className="text-sm text-muted-foreground">Posisi Stok per Tanggal: <span className="font-semibold text-primary">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `File stok DMS (${stock.length} SKU)` : "Data contoh"} · AVG {dms ? "dari transaksi DMS" : "contoh"}{nonSaleCount > 0 && ` · ${nonSaleCount} item non-jual (nilai 0) tidak dihitung`}</p></div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">
@@ -195,19 +196,19 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
                     {open && list.map((s) => {
                       const st = s.avg ? STATUS_META[statusOf(s.doi)] : null;
                       return (
-                        <tr key={s.code} className="border-t border-border/60 hover:bg-surface/40">
+                        <tr key={s.code} className={cn("border-t border-border/60 hover:bg-surface/40", s.nonSale && "text-muted-foreground")}>
                           <td className="sticky left-0 bg-card px-3 py-2.5 font-mono font-semibold">{s.code}</td>
-                          <td className="whitespace-nowrap px-3">{s.name}</td>
+                          <td className="whitespace-nowrap px-3">{s.name}{s.nonSale && <span className="ml-2 rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold uppercase">Non-jual</span>}</td>
                           <td className="whitespace-nowrap px-3 text-muted-foreground">{s.pack}</td>
-                          <td className={c}>{s.ctn ? rp(s.value / s.ctn) : "–"}</td>
-                          <td className={c}>{n(s.ctn)}</td>
+                          <td className={c}>{s.price ? rp(s.price) : "–"}</td>
+                          <td className={c}>{n1(s.ctn)}</td>
                           <td className="bg-warning/10 px-1.5 py-1">
                             <BdpCell code={s.code} value={s.b} onCommit={commitBdp} />
                           </td>
                           <td className={c}>{n(s.pcs)}</td>
-                          <td className={cn(c, "font-semibold")}>{n(s.eff)}</td>
+                          <td className={cn(c, "font-semibold")}>{n1(s.eff)}</td>
                           <td className={c}>{n1(s.avg)}</td>
-                          <td className={c}>{st ? <span className={cn("rounded-full px-2 py-0.5", st.cls)}>{doiTxt(s.doi)} · {st.label}</span> : <span className="text-muted-foreground">tidak ada penjualan</span>}</td>
+                          <td className={c}>{st ? <span className={cn("rounded-full px-2 py-0.5", st.cls)}>{doiTxt(s.doi)} · {st.label}</span> : <span className="text-muted-foreground">{s.nonSale ? "non-jual" : "tidak ada penjualan"}</span>}</td>
                           <td className={cn(c, s.req > 0 && "font-semibold text-primary")}>{s.req ? n(s.req) : "–"}</td>
                           <td className={c}>{rp(s.value)}</td>
                         </tr>
