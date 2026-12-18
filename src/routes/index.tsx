@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity, BarChart3, ChevronDown, Gauge, LayoutDashboard, PieChart as PieIcon, Search, Settings,
   Table2, Target, CalendarDays, TrendingDown, TrendingUp, Users, Wallet, Scale, Link2, Warehouse,
@@ -70,6 +70,7 @@ function Dashboard() {
   const [printing, setPrinting] = useState(false);
   const [sheets, setSheets] = useState<string[]>(["", "", "", ""]);
   const [dmsParts, setDmsParts] = useState<(DmsRow[] | null)[]>([null, null]);
+  const partsRef = useRef(dmsParts);
   const [syncMsg, setSyncMsg] = useState<string[]>(["", "", "", ""]);
   const [stock, setStock] = useState<StockRow[] | null>(null);
   const dms = useMemo(() => (dmsParts[0] || dmsParts[1] ? [...(dmsParts[0] ?? []), ...(dmsParts[1] ?? [])] : null), [dmsParts]);
@@ -88,7 +89,10 @@ function Dashboard() {
         setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${st.length} SKU stok dimuat` : x))); return;
       }
       const rows = typeof src === "string" ? await fetchDms(src) : await parseDms(src);
-      setDmsParts((p) => { const n = p.map((x, j) => (j === i ? rows : x)); saveSummary(n.flatMap((x) => (x ? x.filter((r) => !r.only) : []))); return n; });
+      const n = partsRef.current.map((x, j) => (j === i ? rows : x));
+      partsRef.current = n; setDmsParts(n);
+      // saving the summary is heavy: do it after the screen has updated, never inside the state update
+      setTimeout(() => saveSummary(n.flatMap((x) => (x ? x.filter((r) => !r.only) : []))), 0);
       setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${rows.length.toLocaleString("id-ID")} baris dimuat` : x)));
     } catch (e) {
       setSyncMsg((s) => s.map((x, j) => (j === i ? `✗ ${(e as Error).message}` : x)));
@@ -102,8 +106,13 @@ function Dashboard() {
       if (d.targetAdj) setTargetAdj(d.targetAdj);
       if (d.v === 2) { if (d.year) setYear(d.year); if (d.month != null) setMonth(d.month); if (d.cutoff) setCutoff(d.cutoff); if (d.today) setToday(d.today); }
       if (d.targets?.length === 12) setTargets(d.targets.map((t: { rtd: number; rts: number }) => (t.rtd < 1e6 ? { rtd: t.rtd * JUTA, rts: t.rts * JUTA } : t))); if (d.targetMode) setTargetMode(d.targetMode); if (d.scoped && typeof d.scoped === "object") setScoped(d.scoped);
-      if (Array.isArray(d.sheets)) { setSheets(d.sheets); d.sheets.forEach((u: string, i: number) => u && i !== 2 && loadSheet(i, u)); }
-      const saved = loadSummary(); if (saved?.length) setDmsParts([saved, null]);
+      const saved = loadSummary(); if (saved?.length) { partsRef.current = [saved, null]; setDmsParts(partsRef.current); }
+      if (Array.isArray(d.sheets)) {
+        setSheets(d.sheets);
+        const urls: string[] = d.sheets;
+        // one sheet at a time so large files never parse in parallel
+        void (async () => { for (let i = 0; i < urls.length; i++) if (urls[i] && i !== 2) await loadSheet(i, urls[i]!); })();
+      }
     } catch { /* ignore */ }
     setLoaded(true);
   }, []);

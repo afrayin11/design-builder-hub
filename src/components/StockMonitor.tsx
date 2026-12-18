@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Boxes, ChevronDown, Clock, Package, Search, Truck, Wallet } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { STOCK, TARGET_DOI } from "@/lib/sosro-data";
-import { catOfGroup, type StockRow } from "@/lib/stock";
+import { RTS_STOCK_GROUPS, STOCK, TARGET_DOI } from "@/lib/sosro-data";
+import { catOfGroup, weightedDoi, type StockRow } from "@/lib/stock";
 import type { DmsRow } from "@/lib/dms";
 
 type Status = "all" | "kritis" | "waspada" | "aman" | "over";
@@ -20,13 +20,38 @@ const n1 = (v: number) => v.toLocaleString("id-ID", { maximumFractionDigits: 1 }
 
 // Mock fallback converted to the DMS stock shape
 const MOCK: StockRow[] = STOCK.map((s) => {
-  const cat = s.group === "RTS" ? "RTS" : catOfGroup(s.group);
-  return { code: s.code, name: s.name, group: s.group, pack: s.pack, ctn: s.ctn, pcs: 0, value: s.ctn * s.price, cat: cat === "LAIN" ? "PET" : cat, macro: s.group === "RTS" ? "RTS" : "RTD" };
+  const rts = RTS_STOCK_GROUPS.includes(s.group), cat = rts ? "RTS" : catOfGroup(s.group);
+  return { code: s.code, name: s.name, group: s.group, pack: s.pack, ctn: s.ctn, pcs: 0, value: s.ctn * s.price, cat: cat === "LAIN" ? "PET" : cat, macro: rts ? "RTS" : "RTD" };
 });
 const MOCK_AVG = Object.fromEntries(STOCK.map((s) => [s.code, { a3: s.avg, a6: s.avg * 0.93 }]));
 const MOCK_BDP = Object.fromEntries(STOCK.map((s) => [s.code, s.bdp]));
 
-export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel: string; stock: StockRow[] | null; dms: DmsRow[] | null; search?: string }) {
+type C = StockRow & { avg: number; b: number; eff: number; doi: number; req: number };
+const sumRow = (list: C[]) => ({
+  ctn: list.reduce((a, s) => a + s.ctn, 0), bdp: list.reduce((a, s) => a + s.b, 0),
+  pcs: list.reduce((a, s) => a + s.pcs, 0), avg: list.reduce((a, s) => a + s.avg, 0),
+  req: list.reduce((a, s) => a + s.req, 0), val: list.reduce((a, s) => a + s.value, 0),
+  doi: weightedDoi(list),
+});
+const doiDays = (d: number | null) => (d == null ? "–" : `${d.toFixed(1)} Hari`);
+
+/** BDP input keeps its text locally; the table recalculates 400 ms after typing stops, or on blur / Enter. */
+const BdpCell = memo(function BdpCell({ code, value, onCommit }: { code: string; value: number; onCommit: (code: string, v: number) => void }) {
+  const show = (v: number) => (v ? v.toLocaleString("id-ID") : "");
+  const [txt, setTxt] = useState(show(value));
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => { setTxt(show(value)); }, [value]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const commit = (s: string) => { if (timer.current) clearTimeout(timer.current); timer.current = null; onCommit(code, Number(s.replace(/[^0-9]/g, "")) || 0); };
+  return (
+    <input aria-label={`BDP ${code}`} inputMode="numeric" value={txt} placeholder="0"
+      onChange={(e) => { const s = show(Number(e.target.value.replace(/[^0-9]/g, "")) || 0); setTxt(s); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => commit(s), 400); }}
+      onBlur={() => commit(txt)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      className="w-20 rounded-md border border-warning/30 bg-warning/10 px-2 py-1 text-right tabular-nums text-warning outline-none placeholder:text-warning/40 focus:border-warning" />
+  );
+});
+
+export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel: string; stock: StockRow[] | null; dms: DmsRow[] | null; search?: string }) {
   const [q, setQ] = useState(search ?? "");
   useEffect(() => { if (search != null) setQ(search); }, [search]);
   const [group, setGroup] = useState<string>("All");
@@ -42,6 +67,7 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
     setLoaded(true);
   }, []);
   useEffect(() => { if (loaded) localStorage.setItem("sosro-bdp", JSON.stringify(bdp)); }, [bdp, loaded]);
+  const commitBdp = useCallback((code: string, v: number) => setBdp((p) => ((p[code] ?? 0) === v ? p : { ...p, [code]: v })), []);
 
   const rows = stock ?? MOCK;
   // Daily demand per SKU from sales transactions (last 90 / 180 days before latest transaction)
@@ -61,39 +87,35 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
     return m;
   }, [dms]);
 
-  const calc = useMemo(() => rows.map((s) => {
+  const calc = useMemo<C[]>(() => rows.map((s) => {
     const avg = avgMap[s.code]?.[basis] ?? 0, b = bdp[s.code] ?? 0, eff = s.ctn + b;
     const doi = avg ? eff / avg : eff ? Infinity : 0;
     const req = avg ? Math.max(0, Math.round((TARGET_DOI - doi) * avg)) : 0;
     return { ...s, avg, b, eff, doi, req };
   }), [rows, avgMap, basis, bdp]);
-  type C = (typeof calc)[number];
-
-  const scoped = calc.filter((s) => macro === "all" || s.macro === macro);
-  const groups = [...new Set(scoped.map((s) => s.group))];
-  const items = scoped.filter((s) =>
-    (group === "All" || s.group === group) &&
-    (status === "all" || statusOf(s.doi) === status) &&
-    (s.code + " " + s.name).toLowerCase().includes(q.toLowerCase()));
-
-  const sumRow = (list: C[]) => ({
-    ctn: list.reduce((a, s) => a + s.ctn, 0), bdp: list.reduce((a, s) => a + s.b, 0),
-    pcs: list.reduce((a, s) => a + s.pcs, 0), avg: list.reduce((a, s) => a + s.avg, 0),
-    req: list.reduce((a, s) => a + s.req, 0), val: list.reduce((a, s) => a + s.value, 0),
-  });
-  const K = sumRow(scoped);
-  const withAvg = scoped.filter((s) => s.avg > 0);
-  const avgDoi = withAvg.length ? withAvg.reduce((a, s) => a + s.doi, 0) / withAvg.length : 0;
-  const critical = scoped.filter((s) => s.avg > 0 && s.doi < 15).length;
+  // Everything the table and cards show, recomputed only when stock figures or a filter actually change
+  const { groups, items, byGroup, K, total, critical, doiRtd, doiRts } = useMemo(() => {
+    const scoped = calc.filter((s) => macro === "all" || s.macro === macro);
+    const groups = [...new Set(scoped.map((s) => s.group))], ql = q.toLowerCase();
+    const items = scoped.filter((s) =>
+      (group === "All" || s.group === group) &&
+      (status === "all" || statusOf(s.doi) === status) &&
+      (s.code + " " + s.name).toLowerCase().includes(ql));
+    const byGroup = groups.map((g) => { const list = items.filter((s) => s.group === g); return { g, list, t: sumRow(list) }; }).filter((x) => x.list.length);
+    return {
+      groups, items, byGroup, K: sumRow(scoped), total: sumRow(items),
+      critical: scoped.filter((s) => s.avg > 0 && s.doi < 15).length,
+      doiRtd: weightedDoi(calc.filter((s) => s.macro === "RTD")), doiRts: weightedDoi(calc.filter((s) => s.macro === "RTS")),
+    };
+  }, [calc, macro, group, status, q]);
   const kpis = [
     { icon: Boxes, label: "Stock On-Hand", v: `${n(K.ctn)} CTN` },
     { icon: Truck, label: "In-Transit / BDP", v: `${n(K.bdp)} CTN` },
     { icon: Wallet, label: "Nilai Inventori", v: `Rp ${(K.val / 1e9).toFixed(2)} M` },
-    { icon: Clock, label: "Rata-rata DOI Depo", v: `${avgDoi.toFixed(1)} Hari` },
+    { icon: Clock, label: "Rata-rata DOI Depo", v: "", sub: [["RTD", doiDays(doiRtd), "text-chart-3"], ["RTS", doiDays(doiRts), "text-warning"]] as const },
     { icon: AlertTriangle, label: "SKU Kritis (DOI < 15)", v: `${critical} SKU`, danger: true },
   ];
   const c = "whitespace-nowrap px-3 py-2.5 text-right tabular-nums";
-  const total = sumRow(items);
   const doiTxt = (d: number) => (Number.isFinite(d) ? d.toFixed(1) : "∞");
   const pill = (on: boolean) => cn("rounded-full px-3 py-1.5 text-xs font-semibold", on ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground");
 
@@ -111,7 +133,15 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
               <span className={cn("grid h-8 w-8 place-items-center rounded-xl bg-surface", k.danger ? "text-danger" : "text-primary")}><k.icon className="h-4 w-4" /></span>
               <span className="text-sm font-medium text-muted-foreground">{k.label}</span>
             </div>
-            <p className={cn("mt-4 whitespace-nowrap font-display text-lg font-bold sm:text-2xl", k.danger && critical > 0 && "text-danger")}>{k.v}</p>
+            {k.sub ? (
+              <dl className="mt-3 space-y-1">
+                {k.sub.map(([l, v, cls]) => (
+                  <div key={l} className="flex items-baseline justify-between gap-2 whitespace-nowrap">
+                    <dt className={cn("text-xs font-bold", cls)}>DOI {l}</dt><dd className="font-display text-base font-bold sm:text-xl">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : <p className={cn("mt-4 whitespace-nowrap font-display text-lg font-bold sm:text-2xl", k.danger && critical > 0 && "text-danger")}>{k.v}</p>}
           </div>
         ))}
       </div>
@@ -153,10 +183,8 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
               </tr>
             </thead>
             <tbody>
-              {groups.map((g) => {
-                const list = items.filter((s) => s.group === g);
-                if (!list.length) return null;
-                const open = !closed.includes(g), t = sumRow(list);
+              {byGroup.map(({ g, list, t }) => {
+                const open = !closed.includes(g);
                 return (
                   <Fragment key={g}>
                     <tr className="cursor-pointer bg-surface/70" onClick={() => setClosed(open ? [...closed, g] : closed.filter((x) => x !== g))}>
@@ -174,9 +202,7 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
                           <td className={c}>{s.ctn ? rp(s.value / s.ctn) : "–"}</td>
                           <td className={c}>{n(s.ctn)}</td>
                           <td className="bg-warning/10 px-1.5 py-1">
-                            <input aria-label={`BDP ${s.code}`} inputMode="numeric" value={s.b ? s.b.toLocaleString("id-ID") : ""} placeholder="0"
-                              onChange={(e) => { const v = Number(e.target.value.replace(/[^0-9]/g, "")) || 0; setBdp((p) => ({ ...p, [s.code]: v })); }}
-                              className="w-20 rounded-md border border-warning/30 bg-warning/10 px-2 py-1 text-right tabular-nums text-warning outline-none placeholder:text-warning/40 focus:border-warning" />
+                            <BdpCell code={s.code} value={s.b} onCommit={commitBdp} />
                           </td>
                           <td className={c}>{n(s.pcs)}</td>
                           <td className={cn(c, "font-semibold")}>{n(s.eff)}</td>
@@ -190,7 +216,7 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
                     <tr className="border-t border-border bg-surface/30 font-semibold">
                       <td colSpan={4} className="px-3 py-2 text-muted-foreground">Subtotal {g}</td>
                       <td className={c}>{n(t.ctn)}</td><td className={cn(c, "bg-warning/10 text-warning")}>{n(t.bdp)}</td><td className={c}>{n(t.pcs)}</td><td className={c}>{n(t.ctn + t.bdp)}</td>
-                      <td className={c}>{n1(t.avg)}</td><td className={c}>{t.avg ? ((t.ctn + t.bdp) / t.avg).toFixed(1) : "–"}</td><td className={c}>{n(t.req)}</td><td className={c}>{rp(t.val)}</td>
+                      <td className={c}>{n1(t.avg)}</td><td className={c}>{t.doi != null ? t.doi.toFixed(1) : "–"}</td><td className={c}>{n(t.req)}</td><td className={c}>{rp(t.val)}</td>
                     </tr>
                   </Fragment>
                 );
@@ -201,7 +227,7 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
               <tr className="font-bold">
                 <td colSpan={4} className="px-3 py-2.5">GRAND TOTAL</td>
                 <td className={c}>{n(total.ctn)}</td><td className={c}>{n(total.bdp)}</td><td className={c}>{n(total.pcs)}</td><td className={c}>{n(total.ctn + total.bdp)}</td><td className={c}>{n1(total.avg)}</td>
-                <td className={c}>{total.avg ? ((total.ctn + total.bdp) / total.avg).toFixed(1) : "–"}</td><td className={c}>{n(total.req)}</td><td className={c}>{rp(total.val)}</td>
+                <td className={c}>{total.doi != null ? total.doi.toFixed(1) : "–"}</td><td className={c}>{n(total.req)}</td><td className={c}>{rp(total.val)}</td>
               </tr>
             </tfoot>
           </table>
@@ -209,4 +235,4 @@ export function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel:
       </div>
     </div>
   );
-}
+});

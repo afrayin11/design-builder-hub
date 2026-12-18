@@ -60,7 +60,9 @@ export const PACKAGING = [
   { cat: "CAN", brand: "Tebs / Fruit Tea Can", mtdVol: 7200, mtdVal: 16.1e9, ytdVol: 48100, ytdVal: 107.3e9, lyYtdVal: 99.8e9, lyMtdVal: 15.9e9 },
 ];
 
-export const STOCK_GROUPS = ["FRUIT TEA CAN", "TEBS CAN", "FRUIT TEA PET K12", "FRUIT TEA PET K24", "RGB", "AMDK", "RTS"] as const;
+export const STOCK_GROUPS = ["FRUIT TEA CAN", "TEBS CAN", "FRUIT TEA PET K12", "FRUIT TEA PET K24", "RGB", "AMDK", "TEH CELUP", "TEH SEDUH", "TEH WANGI"] as const;
+/** Example-data groups that belong to RTS (Gunung Slamat dry tea). */
+export const RTS_STOCK_GROUPS: readonly string[] = ["TEH CELUP", "TEH SEDUH", "TEH WANGI"];
 export type StockGroup = (typeof STOCK_GROUPS)[number];
 export interface StockItem { code: string; name: string; group: StockGroup; pack: string; pcsPerCtn: number; price: number; ctn: number; bdp: number; avg: number }
 export const STOCK: StockItem[] = [
@@ -77,8 +79,20 @@ export const STOCK: StockItem[] = [
   { code: "TBS02", name: "Teh Botol Sosro Less Sugar RGB", group: "RGB", pack: "24 / 220 Ml", pcsPerCtn: 24, price: 74000, ctn: 900, bdp: 0, avg: 60 },
   { code: "PRA60", name: "Prim-A Air Mineral", group: "AMDK", pack: "24 / 600 Ml", pcsPerCtn: 24, price: 42000, ctn: 3400, bdp: 600, avg: 104 },
   { code: "PRA15", name: "Prim-A Air Mineral 1.5L", group: "AMDK", pack: "12 / 1500 Ml", pcsPerCtn: 12, price: 46000, ctn: 1200, bdp: 0, avg: 14 },
-  { code: "TCS25", name: "Teh Celup Sosro", group: "RTS", pack: "48 / 25 Sachet", pcsPerCtn: 48, price: 210000, ctn: 380, bdp: 50, avg: 9 },
-  { code: "TSD40", name: "Teh Seduh Sosro", group: "RTS", pack: "40 / 40 Gr", pcsPerCtn: 40, price: 165000, ctn: 150, bdp: 0, avg: 10 },
+  { code: "TCS25", name: "Teh Celup Sosro Asli 25s", group: "TEH CELUP", pack: "48 / 25 Sachet", pcsPerCtn: 48, price: 210000, ctn: 380, bdp: 50, avg: 9 },
+  { code: "TCS50", name: "Teh Celup Sosro Asli 50s", group: "TEH CELUP", pack: "24 / 50 Sachet", pcsPerCtn: 24, price: 198000, ctn: 260, bdp: 0, avg: 6 },
+  { code: "TCS10", name: "Teh Celup Sosro Asli 100s", group: "TEH CELUP", pack: "12 / 100 Sachet", pcsPerCtn: 12, price: 192000, ctn: 140, bdp: 40, avg: 4 },
+  { code: "TCM25", name: "Teh Celup Sosro Melati 25s", group: "TEH CELUP", pack: "48 / 25 Sachet", pcsPerCtn: 48, price: 216000, ctn: 95, bdp: 0, avg: 5 },
+  { code: "TCP25", name: "Teh Celup Poci Asli 25s", group: "TEH CELUP", pack: "48 / 25 Sachet", pcsPerCtn: 48, price: 186000, ctn: 310, bdp: 60, avg: 7 },
+  { code: "TCV25", name: "Teh Celup Poci Vanila 25s", group: "TEH CELUP", pack: "48 / 25 Sachet", pcsPerCtn: 48, price: 190000, ctn: 240, bdp: 0, avg: 3 },
+  { code: "TSD40", name: "Teh Seduh Sosro 40 Gr", group: "TEH SEDUH", pack: "40 / 40 Gr", pcsPerCtn: 40, price: 165000, ctn: 150, bdp: 0, avg: 10 },
+  { code: "TSD80", name: "Teh Seduh Sosro 80 Gr", group: "TEH SEDUH", pack: "20 / 80 Gr", pcsPerCtn: 20, price: 158000, ctn: 420, bdp: 0, avg: 8 },
+  { code: "TPG80", name: "Teh Poci Gold 80 Gr", group: "TEH SEDUH", pack: "20 / 80 Gr", pcsPerCtn: 20, price: 174000, ctn: 520, bdp: 100, avg: 11 },
+  { code: "TPK40", name: "Teh Poci Kuning 40 Gr", group: "TEH SEDUH", pack: "40 / 40 Gr", pcsPerCtn: 40, price: 150000, ctn: 70, bdp: 0, avg: 6 },
+  { code: "TWB40", name: "Teh Wangi Melati Botol Biru 40 Gr", group: "TEH WANGI", pack: "40 / 40 Gr", pcsPerCtn: 40, price: 148000, ctn: 610, bdp: 0, avg: 12 },
+  { code: "TWH80", name: "Teh Wangi Melati Botol Hijau 80 Gr", group: "TEH WANGI", pack: "20 / 80 Gr", pcsPerCtn: 20, price: 152000, ctn: 330, bdp: 80, avg: 9 },
+  { code: "TPV40", name: "Teh Wangi Poci Vanila 40 Gr", group: "TEH WANGI", pack: "40 / 40 Gr", pcsPerCtn: 40, price: 156000, ctn: 205, bdp: 0, avg: 2 },
+  { code: "ETP01", name: "Es Teh Poci Serbuk 1 Kg", group: "TEH WANGI", pack: "10 / 1 Kg", pcsPerCtn: 10, price: 285000, ctn: 88, bdp: 0, avg: 3 },
 ];
 export const TARGET_DOI = 45;
 

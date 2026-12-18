@@ -69,3 +69,13 @@ export async function loadStock(src: string | File): Promise<StockRow[]> {
   }
   return parseStockGrid(Papa.parse<string[]>(await src.text(), { skipEmptyLines: false }).data);
 }
+
+/**
+ * Weighted days of inventory: total effective stock / total daily demand,
+ * counting only SKUs that actually sell (avg > 0). Null when nothing sells.
+ */
+export function weightedDoi(list: { eff: number; avg: number }[]): number | null {
+  let eff = 0, avg = 0;
+  for (const s of list) if (s.avg > 0) { eff += s.eff; avg += s.avg; }
+  return avg > 0 ? eff / avg : null;
+}
