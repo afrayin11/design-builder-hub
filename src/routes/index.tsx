@@ -21,6 +21,7 @@ import { loadStock, type StockRow } from "@/lib/stock";
 import { buildInsights } from "@/lib/insights";
 import { fetchDms, parseDms, saveSummary, loadSummary, mergeParts, type DmsRow } from "@/lib/dms";
 import { loadTargets } from "@/lib/targets";
+import { typedInt } from "@/lib/num";
 type PackRow = (typeof PACKAGING)[number];
 type Outlet = { name: string; channel?: string | undefined; value: number };
 
@@ -44,7 +45,7 @@ const fmt = (v: number) => {
   return `${s}Rp ${a.toLocaleString("id-ID")}`;
 };
 const rpFull = (v: number) => `Rp ${Math.round(v).toLocaleString("id-ID")}`;
-const cleanNum = (s: string) => Number(s.replace(/[^0-9-]/g, "")) || 0;
+const cleanNum = typedInt;
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 type Cat = "all" | "rtd" | "rts";
 const CHART_COLORS = ["var(--chart-1)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-2)", "var(--muted-foreground)"];

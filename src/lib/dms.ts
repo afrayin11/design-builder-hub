@@ -47,10 +47,13 @@ export function classifyChannel(raw: string): Channel {
 /** Normalized salesman id used for filtering */
 export const salesId = (raw: string) => salesGroup(raw);
 
-const num = (v: unknown) => {
+export const dmsNum = (v: unknown) => {
   if (v == null) return 0;
   let s = String(v).replace(/[^0-9,.-]/g, "");
-  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); else s = s.replace(/,/g, "");
+  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
+  // several dots can only be Indonesian thousands marks ("1.234.567"), never a decimal
+  else if (/^-?\d{1,3}(\.\d{3}){2,}$/.test(s)) s = s.replace(/\./g, "");
+  else s = s.replace(/,/g, "");
   return Number(s) || 0;
 };
 /** TANGGAL is M/D/YYYY; also reads ISO dates, Excel serial dates and, when BULAN says so, D/M/YYYY. */
@@ -71,6 +74,7 @@ function parseDate(v: string, bulan = 0): { y: number; m: number; d: number } | 
   return dayFirst ? { y, m: b, d: a } : { y, m: a, d: b };
 }
 
+const num = dmsNum;
 const RTS_KEYS = ["GUNUNG SLAMAT", "BOTOL BIRU", "BOTOL HIJAU", "POCI", "CELUP"];
 
 function mapRow(r: Record<string, string>): DmsRow | null {

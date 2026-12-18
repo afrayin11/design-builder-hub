@@ -2,6 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AlertTriangle, Boxes, ChevronDown, Clock, Package, Search, Truck, Wallet } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { typedInt } from "@/lib/num";
 import { RTS_STOCK_GROUPS, STOCK, TARGET_DOI } from "@/lib/sosro-data";
 import { catOfGroup, skuDemand, weightedDoi, type StockRow } from "@/lib/stock";
 import type { DmsRow } from "@/lib/dms";
@@ -43,10 +44,10 @@ const NumCell = memo(function NumCell({ code, value, onCommit, label, hint = "0"
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => { setTxt(show(value)); }, [value]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  const commit = (s: string) => { if (timer.current) clearTimeout(timer.current); timer.current = null; onCommit(code, Number(s.replace(/[^0-9]/g, "")) || 0); };
+  const commit = (s: string) => { if (timer.current) clearTimeout(timer.current); timer.current = null; onCommit(code, Math.max(0, typedInt(s))); };
   return (
     <input aria-label={`${label} ${code}`} inputMode="numeric" value={txt} placeholder={hint}
-      onChange={(e) => { const s = show(Number(e.target.value.replace(/[^0-9]/g, "")) || 0); setTxt(s); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => commit(s), 400); }}
+      onChange={(e) => { const s = show(Math.max(0, typedInt(e.target.value))); setTxt(s); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => commit(s), 400); }}
       onBlur={() => commit(txt)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
       className={cn("rounded-md border px-2 py-1 text-right tabular-nums outline-hidden", tone === "bdp"
         ? "w-20 border-warning/30 bg-warning/10 text-warning placeholder:text-warning/40 focus:border-warning"

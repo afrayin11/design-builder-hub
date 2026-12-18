@@ -98,3 +98,20 @@ describe("skuDemand", () => {
     expect(avg["X9"]!.a3).toBeCloseTo(0.1, 6);
   });
 });
+
+import { typedInt } from "@/lib/num";
+import { dmsNum } from "@/lib/dms";
+describe("amounts typed, pasted or read from the sales file", () => {
+  it("a pasted target keeps its full Rupiah amount and drops the decimal part", () => {
+    expect(typedInt("Rp 448.604.205")).toBe(448604205);
+    expect(typedInt("448.604.205,00")).toBe(448604205);
+    expect(typedInt("448,604,205.00")).toBe(448604205);
+    expect(typedInt("1.23")).toBe(123); // mid-typing after a backspace
+  });
+  it("sales amounts with Indonesian thousands marks are not read as 0", () => {
+    expect(dmsNum("1.234.567")).toBe(1234567);
+    expect(dmsNum("1.234.567,89")).toBeCloseTo(1234567.89, 6);
+    expect(dmsNum("1234567.5")).toBe(1234567.5);
+    expect(dmsNum("1,234,567")).toBe(1234567);
+  });
+});

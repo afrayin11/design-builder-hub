@@ -22,3 +22,12 @@ export function parseNum(v: unknown): number {
   const n = dec >= 0 ? Number(`${digits(s.slice(0, dec)) || "0"}.${digits(s.slice(dec + 1)) || "0"}`) : Number(digits(s));
   return Number.isFinite(n) ? (neg ? -n : n) : 0;
 }
+
+/**
+ * Whole number from a typed or pasted amount shown with Indonesian dots ("448.604.205").
+ * A pasted decimal part ("448.604.205,00" or "448,604,205.00") is dropped instead of being glued on as extra digits.
+ */
+export function typedInt(s: string): number {
+  const t = s.trim().replace(/,\d{1,2}$/, "").replace(/^(.*,.*)\.\d{1,2}$/, "$1");
+  return Number(t.replace(/[^0-9-]/g, "")) || 0;
+}
