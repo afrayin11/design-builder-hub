@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { cn } from "@/lib/utils";
 import { StockMonitor } from "@/components/StockMonitor";
-import { PACKAGING, type Period, CHANNELS, CLOSED_MONTHS, MONTHS, MONTHS_ID, YEARS, JUTA, CATEGORY_MAP, type PackCat, OUTLETS, REPS, TOTAL_WEIGHT, monthly, type Channel, type Rep } from "@/lib/sosro-data";
+import { PACKAGING, type Period, CHANNELS, CLOSED_MONTHS, MONTHS, MONTHS_ID, YEARS, CATEGORY_MAP, type PackCat, OUTLETS, REPS, TOTAL_WEIGHT, monthly, type Channel, type Rep } from "@/lib/sosro-data";
 import { loadStock, type StockRow } from "@/lib/stock";
 import { buildInsights } from "@/lib/insights";
 import { fetchDms, parseDms, saveSummary, loadSummary, mergeParts, type DmsRow } from "@/lib/dms";
@@ -88,21 +88,17 @@ function Dashboard() {
       }
       if (i === 2) {
         if (typeof src !== "string") return;
-        // usual monthly sales, used only to spot a target sheet written in thousands or millions
-        const ym = new Set<number>(); let sRtd = 0, sRts = 0;
-        for (const part of partsRef.current) for (const r of part ?? []) { if (r.only === "c") continue; ym.add(r.y * 100 + r.m); if (r.rts) sRts += r.amt; else sRtd += r.amt; }
-        const mo = ym.size || 1;
-        const { rtd, rts } = await loadTargets(src, { rtd: sRtd / mo >= 1e6 ? sRtd / mo : 1e9, rts: sRts / mo >= 1e6 ? sRts / mo : 1e8 });
-        const unit = Math.max(rtd.scale, rts.scale), unitNote = unit > 1 ? ` · angka sheet dalam ${unit === 1e3 ? "ribuan" : "jutaan"}, dikali ${unit.toLocaleString("id-ID")}` : "";
+        const { rtd, rts } = await loadTargets(src);
         setTargets(rtd.total.map((v, m) => ({ rtd: Math.round(v), rts: Math.round(rts.total[m] ?? 0) })));
         const ids = [...new Set([...Object.keys(rtd.by), ...Object.keys(rts.by)])];
-        setScoped((prev) => {
-          const next = { ...prev };
+        // a sync replaces every saved target, so figures saved wrongly earlier never survive it
+        setScoped(() => {
+          const next: Record<string, Tg> = {};
           for (const id of ids) next[id] = Array.from({ length: 12 }, (_, m) => ({ rtd: Math.round(rtd.by[id]?.[m] ?? 0), rts: Math.round(rts.by[id]?.[m] ?? 0) }));
           return next;
         });
         const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-        setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ Target dimuat · ${ids.length ? `${ids.length} salesman (${ids.join(", ")})` : "hanya baris total"} · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}${unitNote}` : x))); return;
+        setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ Target dimuat · ${ids.length ? `${ids.length} salesman (${ids.join(", ")})` : "hanya baris total"} · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}` : x))); return;
       }
       const rows = typeof src === "string" ? await fetchDms(src) : await parseDms(src);
       const n = partsRef.current.map((x, j) => (j === i ? rows : x));
@@ -121,7 +117,7 @@ function Dashboard() {
       if (d.repsV === 7 && Array.isArray(d.selected)) { const ok = d.selected.filter((s: string) => REPS.some((r) => r.id === s)); if (ok.length) setSelected(ok); }
       if (d.targetAdj) setTargetAdj(d.targetAdj);
       if (d.v === 2) { if (d.year) setYear(d.year); if (d.month != null) setMonth(d.month); if (d.cutoff) setCutoff(d.cutoff); if (d.today) setToday(d.today); }
-      if (d.targets?.length === 12) setTargets(d.targets.map((t: { rtd: number; rts: number }) => (t.rtd < 1e6 ? { rtd: t.rtd * JUTA, rts: t.rts * JUTA } : t))); if (d.targetMode) setTargetMode(d.targetMode); if (d.scoped && typeof d.scoped === "object") setScoped(d.scoped);
+      if (d.targets?.length === 12) setTargets(d.targets); // exactly as saved: full Rupiah, never multiplied if (d.targetMode) setTargetMode(d.targetMode); if (d.scoped && typeof d.scoped === "object") setScoped(d.scoped);
       const saved = loadSummary(); if (saved?.length) { partsRef.current = [saved, null]; setDmsParts(partsRef.current); }
       if (Array.isArray(d.sheets)) {
         setSheets(d.sheets);
@@ -558,6 +554,7 @@ type Tg = { rtd: number; rts: number }[];
 const SALES_CODE: Record<string, string> = { NANANG: "CCR0002", NOVITA: "SSMP004", "NKA SOS": "SSMP005", BACHTIAR: "SSMP001", EDY: "SSMP002" };
 const SALES_LABEL: Record<string, string> = { NANANG: "NANANG SOS", NOVITA: "NOVITA 8 OKT 24", "NKA SOS": "NKA SOS", BACHTIAR: "BAHTIAR SOS", EDY: "EDY YUNUS TGL2 NOV24" };
 function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTargets, scoped, setScoped, reps, mode, setMode, sheets, setSheets, onSync, syncMsg }: { open: boolean; setOpen: (b: boolean) => void; targetAdj: number; setTargetAdj: (n: number) => void; targets: Tg; setTargets: (t: Tg) => void; scoped: Record<string, Tg>; setScoped: (s: Record<string, Tg>) => void; reps: Rep[]; mode: "link" | "manual"; setMode: (m: "link" | "manual") => void; sheets: string[]; setSheets: (s: string[]) => void; onSync: (i: number, src: string | File) => void; syncMsg: string[] }) {
+  const resetTargets = () => { setTargets(monthly.map((m) => ({ rtd: m.rtdTarget, rts: m.rtsTarget }))); setScoped({}); setScope("ALL"); };
   const slots = ["URL Google Sheets: Data Tahunan (2025 Baseline)", "URL Google Sheets: Data Realisasi Bulan Berjalan 2026", "Target 2026 (RTD / RTS)", "URL Google Sheets: Monitoring Stok & DOI Depo"];
   const [scope, setScope] = useState("ALL");
   const scopeRep = reps.find((r) => r.id === scope);
@@ -579,10 +576,13 @@ function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTar
             <div key={l} className="space-y-2 rounded-xl border border-border bg-surface/50 p-3">
               <Label className="flex items-center gap-2"><span className="grid h-5 w-5 place-items-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">{i + 1}</span>{l}</Label>
               {i === 2 && (
-                <div className="flex rounded-full bg-card p-1">
+                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-1 rounded-full bg-card p-1">
                   {([["link", "Link Google Sheets Target"], ["manual", "Input Manual Grid"]] as const).map(([k, t]) => (
                     <button key={k} onClick={() => setMode(k)} className={cn("flex-1 rounded-full px-3 py-1 text-xs font-semibold", mode === k ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{t}</button>
                   ))}
+                </div>
+                  <button type="button" onClick={resetTargets} title="Hapus semua target tersimpan (total dan per salesman) dan kembali ke angka bawaan" className="shrink-0 rounded-full border border-danger/40 px-3 py-1.5 text-[11px] font-semibold text-danger hover:bg-danger/10">Reset Target ke Default</button>
                 </div>
               )}
               {(i !== 2 || mode === "link") && (

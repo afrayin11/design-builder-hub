@@ -57,15 +57,22 @@ describe("target sheet with volume and value columns", () => {
     const t = parseTargetGrid([head, sub, row("NANANG", 49116, "448.604.205"), row("EDY", 100, 1000000000), row("GRAND TOTAL", 49216, 1448604205)]);
     expect(t.by["NANANG"]![0]).toBe(448604205);
     expect(t.total[0]).toBe(1448604205);
-    expect(t.scale).toBe(1);
   });
   it("picks the larger column when the sub-headers carry no label", () => {
     const t = parseTargetGrid([head, row("NANANG", 49116, 448604205)]);
     expect(t.total[11]).toBe(448604205);
   });
-  it("scales a sheet written in thousands or millions up to full Rupiah when monthly sales are in the billions", () => {
-    expect(parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 448604)]], undefined, 1e9).total[0]).toBe(448604000);
-    expect(parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 448.6)]], undefined, 1e9).total[0]).toBeCloseTo(448600000, 0);
-    expect(parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 448604205)]], undefined, 1e9).scale).toBe(1);
+  it("never multiplies: figures are kept exactly as written in the sheet", () => {
+    expect(parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 49116)]]).total[0]).toBe(49116);
+  });
+  it("groups by NAMA SALESMAN even when KODE SALESMAN comes first, and skips TOTAL KPW", () => {
+    const h = ["NO", "KODE SALESMAN", "NAMA SALESMAN", "TIPE SALESMAN", ...mon.flatMap((m) => [m, ""])];
+    const sb = ["", "", "", "", ...mon.flatMap(() => ["QTY", "Rp"])];
+    const r = (kode: string, nama: string, qty: string, rp: string) => ["1", kode, nama, "SALES TO AREA", ...mon.flatMap(() => [qty, rp])];
+    const t = parseTargetGrid([h, sb, r("SAMP", "KANTOR SAMP", " 6,321 ", " 371,041,002 "), r("TOSAMP1", "TO BACHTIAR", " 6,233 ", " 365,851,618 "), r("TOSAMP5", "NANANG - LOKMAN", " 3,929 ", " 230,639,318 "), ["", "TOTAL KPW", "", "", ...mon.flatMap(() => [" 16,483 ", " 967,531,938 "])]]);
+    expect(t.by["KANTOR"]![0]).toBe(371041002);
+    expect(t.by["BACHTIAR"]![0]).toBe(365851618);
+    expect(t.by["NANANG"]![0]).toBe(230639318);
+    expect(t.total[0]).toBe(967531938);
   });
 });

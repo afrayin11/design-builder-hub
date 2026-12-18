@@ -2,8 +2,7 @@ import { namedGroup } from "@/lib/dms";
 import { parseNum } from "@/lib/num";
 
 export type MonthTargets = number[]; // 12 values, Jan..Dec, raw Rupiah
-/** `scale` is the multiplier applied because the sheet was written in thousands (1.000) or millions (1.000.000); 1 = full Rupiah. */
-export interface TargetSheet { by: Record<string, MonthTargets>; total: MonthTargets; scale: number }
+export interface TargetSheet { by: Record<string, MonthTargets>; total: MonthTargets }
 
 const MON = ["JAN", "FEB", "MAR", "APR", "MAY|MEI", "JUN", "JUL", "AUG|AGU|AGT|AGS", "SEP", "OCT|OKT", "NOV", "DEC|DES"];
 const MON_RE = MON.map((m) => new RegExp(`^(${m})[A-Z]*[\\s\\-/'.]*(20)?26$`));
@@ -27,20 +26,13 @@ const cell = (v: unknown) => {
 };
 const VALUE_RE = /VALUE|RP|RUPIAH|IDR|NOMINAL|AMOUNT|NILAI|DPP|SALES|OMZET|OMSET/;
 const VOLUME_RE = /CTN|CARTON|KARTON|KRT|CRT|QTY|VOL|BOX|CASE|PCS|UNIT|LITER|%|GROWTH|GWT|ACH|SHARE|KONTRIBUSI/;
-/** The multiplier (1.000 or 1.000.000) that brings a too-small monthly average closest to the usual monthly sales. */
-export function unitScale(avg: number, ref: number): number {
-  if (!(avg > 0) || avg >= 1e6 || !(ref >= 1e6)) return 1;
-  const off = (k: number) => Math.abs(Math.log10((avg * k) / ref));
-  return off(1e3) <= off(1e6) ? 1e3 : 1e6;
-}
-
 /**
  * Read one target sheet. `text` holds the cells as displayed, `raw` the stored values.
  * Month columns are the Jan-26 .. Dec-26 headers. When a month has several columns the Rupiah
  * value column is taken, never the carton volume. Each row is mapped to a salesman group.
- * `ref` = usual monthly sales in Rupiah; with it, a sheet written in thousands or millions is scaled up.
+ * Figures are taken exactly as written in the sheet (full Rupiah): nothing is ever multiplied.
  */
-export function parseTargetGrid(text: unknown[][], raw: unknown[][] = text, ref?: number): TargetSheet {
+export function parseTargetGrid(text: unknown[][], raw: unknown[][] = text): TargetSheet {
   const hi = text.findIndex((r, ri) => r.filter((c, ci) => monthOfHeader(c, raw[ri]?.[ci]) >= 0).length >= 6);
   if (hi < 0) throw new Error("Kolom bulan Jan-26 s/d Dec-26 tidak ditemukan.");
   const head = text[hi]!;
@@ -65,8 +57,14 @@ export function parseTargetGrid(text: unknown[][], raw: unknown[][] = text, ref?
       if (!b || sc > b[0] || (sc === b[0] && sum > b[1])) { best[m] = [sc, sum]; cols[m] = c; }
     }
   }
-  let salesCol = -1;
-  for (const r of text.slice(0, hi + 1)) { const i = r.findIndex((c) => /SALES/i.test(String(c ?? ""))); if (i >= 0 && !monthCols.has(i)) salesCol = i; }
+  // salesman columns: the name column decides the group, the code column only helps ("KODE SALESMAN" alone has no names)
+  let salesCol = -1, codeCol = -1;
+  for (const r of text.slice(0, hi + 1)) r.forEach((c, i) => {
+    const h = up(c);
+    if (monthCols.has(i) || !/SALES/.test(h) || /VALUE|TIPE|TYPE|SUPERVISOR|TARGET/.test(h)) return;
+    if (/KODE|CODE/.test(h)) codeCol = i; else if (/NAMA|NAME/.test(h) || salesCol < 0) salesCol = i;
+  });
+  if (salesCol < 0) { salesCol = codeCol; codeCol = -1; }
   const by: Record<string, MonthTargets> = {};
   let totalRow: MonthTargets | null = null, last = "";
   for (let ri = hi + 1; ri < text.length; ri++) {
@@ -78,7 +76,7 @@ export function parseTargetGrid(text: unknown[][], raw: unknown[][] = text, ref?
     if (labels.some((l) => /TOTAL|JUMLAH/i.test(l))) { totalRow = vals; continue; }
     let g: string | null;
     if (salesCol >= 0) {
-      const own = String(r[salesCol] ?? "").trim();
+      const own = `${String(r[salesCol] ?? "").trim()} ${codeCol >= 0 ? String(r[codeCol] ?? "").trim() : ""}`.trim();
       if (own) last = own;
       g = last ? namedGroup(last) ?? "OTHERS" : null;
     } else g = namedGroup(labels.join(" "));
@@ -89,19 +87,11 @@ export function parseTargetGrid(text: unknown[][], raw: unknown[][] = text, ref?
   const groups = Object.values(by);
   const total = groups.length ? Array.from({ length: 12 }, (_, i) => groups.reduce((a, t) => a + t[i]!, 0)) : totalRow;
   if (!total) throw new Error("Tidak ada baris target yang terbaca.");
-  // a sheet written in thousands or millions: monthly average far below the usual monthly sales
-  let scale = 1;
-  const filledMonths = total.filter((v) => v > 0), avg = filledMonths.reduce((a, v) => a + v, 0) / (filledMonths.length || 1);
-  if (ref && avg > 0 && avg < 1e6) {
-    const note = text.slice(0, hi + 3).flat().filter((c) => typeof c === "string" && /[A-Za-z]/.test(c)).map(up).join(" | ");
-    scale = /JUTA|MILLION|\bMIO\b|\bJT\b/.test(note) ? 1e6 : /RIBU|THOUSAND|RP\.?\s*'?000|\(\s*'?000\s*\)|(IN|DALAM)\s*'?000/.test(note) ? 1e3 : unitScale(avg, ref);
-  }
-  if (scale !== 1) { for (const t of groups) t.forEach((v, i) => { t[i] = v * scale; }); if (!groups.length) total.forEach((v, i) => { total[i] = v * scale; }); }
-  return { by, total: groups.length ? Array.from({ length: 12 }, (_, i) => groups.reduce((a, t) => a + t[i]!, 0)) : total, scale };
+  return { by, total };
 }
 
 /** Load the Target 2026 workbook from a Google Sheets link: one RTD sheet and one RTS sheet. */
-export async function loadTargets(url: string, ref?: { rtd: number; rts: number }): Promise<{ rtd: TargetSheet; rts: TargetSheet }> {
+export async function loadTargets(url: string): Promise<{ rtd: TargetSheet; rts: TargetSheet }> {
   const id = url.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1];
   if (!id) throw new Error("Link Google Sheets tidak valid.");
   const res = await fetch(`https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`);
@@ -117,7 +107,6 @@ export async function loadTargets(url: string, ref?: { rtd: number; rts: number 
     return parseTargetGrid(
       XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: false, defval: "" }),
       XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }),
-      kind === "RTD" ? ref?.rtd : ref?.rts,
     );
   };
   return { rtd: read("RTD"), rts: read("RTS") };
