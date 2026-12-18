@@ -40,6 +40,12 @@ describe("DMS row parsing", () => {
 describe("target sheet", () => {
   const months = ["Jan-26", "Feb-26", "Mar-26", "Apr-26", "May-26", "Jun-26", "Jul-26", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26"];
   const row = (name: string, v: number) => [name, ...months.map(() => v)];
+  it("counts MT SAMARINDA targets under NKA SOS, not Others, without changing Total Depo", () => {
+    const t = parseTargetGrid([["SALESMAN", ...months], row(" mt   samarinda ", 100), row("NKA SOS", 20), row("FITRI YANI", 5)]);
+    expect(t.by["NKA SOS"]).toEqual(months.map(() => 120));
+    expect(t.by["OTHERS"]).toEqual(months.map(() => 5));
+    expect(t.total).toEqual(months.map(() => 125));
+  });
   it("maps rows to salesman groups, sums them for Total Depo and ignores the total row", () => {
     const t = parseTargetGrid([["TARGET SELLOUT 2026 (RTD)"], ["SALESMAN", ...months], row("BAHTIAR SOS", 100), row("TIAR L", 50), row("CASH", 10), row("PB", 5), row("TOTAL", 165)]);
     expect(t.by["BACHTIAR"]![0]).toBe(150);

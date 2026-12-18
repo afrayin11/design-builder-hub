@@ -26,6 +26,8 @@ const cell = (v: unknown) => {
 };
 const VALUE_RE = /VALUE|RP|RUPIAH|IDR|NOMINAL|AMOUNT|NILAI|DPP|SALES|OMZET|OMSET/;
 const VOLUME_RE = /CTN|CARTON|KARTON|KRT|CRT|QTY|VOL|BOX|CASE|PCS|UNIT|LITER|%|GROWTH|GWT|ACH|SHARE|KONTRIBUSI/;
+// Target-only alias: leave transaction salesman classification unchanged.
+const targetGroup = (name: string) => /\bMT SAMARINDA\b/.test(name.toUpperCase().replace(/\s+/g, " ")) ? "NKA SOS" : namedGroup(name);
 /**
  * Read one target sheet. `text` holds the cells as displayed, `raw` the stored values.
  * Month columns are the Jan-26 .. Dec-26 headers. When a month has several columns the Rupiah
@@ -78,8 +80,8 @@ export function parseTargetGrid(text: unknown[][], raw: unknown[][] = text): Tar
     if (salesCol >= 0) {
       const own = `${String(r[salesCol] ?? "").trim()} ${codeCol >= 0 ? String(r[codeCol] ?? "").trim() : ""}`.trim();
       if (own) last = own;
-      g = last ? namedGroup(last) ?? "OTHERS" : null;
-    } else g = namedGroup(labels.join(" "));
+      g = last ? targetGroup(last) ?? "OTHERS" : null;
+    } else g = targetGroup(labels.join(" "));
     if (!g) continue;
     const t = (by[g] ??= Array(12).fill(0));
     vals.forEach((v, i) => { t[i] = t[i]! + v; });
