@@ -47,3 +47,25 @@ describe("target sheet", () => {
     expect(t.total[0]).toBe(165);
   });
 });
+
+describe("target sheet with volume and value columns", () => {
+  const mon = ["Jan-26", "Feb-26", "Mar-26", "Apr-26", "May-26", "Jun-26", "Jul-26", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26"];
+  const head = ["SALESMAN", ...mon.flatMap((m) => [m, ""])];
+  const sub = ["", ...mon.flatMap(() => ["CTN", "Sales Value in Rp"])];
+  const row = (name: string, ctn: number, rp: number | string) => [name, ...mon.flatMap(() => [ctn, rp])];
+  it("takes the Rupiah column of each month, not the carton column, and skips TOTAL rows", () => {
+    const t = parseTargetGrid([head, sub, row("NANANG", 49116, "448.604.205"), row("EDY", 100, 1000000000), row("GRAND TOTAL", 49216, 1448604205)]);
+    expect(t.by["NANANG"]![0]).toBe(448604205);
+    expect(t.total[0]).toBe(1448604205);
+    expect(t.scale).toBe(1);
+  });
+  it("picks the larger column when the sub-headers carry no label", () => {
+    const t = parseTargetGrid([head, row("NANANG", 49116, 448604205)]);
+    expect(t.total[11]).toBe(448604205);
+  });
+  it("scales a sheet written in thousands or millions up to full Rupiah when monthly sales are in the billions", () => {
+    expect(parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 448604)]], undefined, 1e9).total[0]).toBe(448604000);
+    expect(parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 448.6)]], undefined, 1e9).total[0]).toBeCloseTo(448600000, 0);
+    expect(parseTargetGrid([["SALESMAN", ...mon], ["EDY", ...mon.map(() => 448604205)]], undefined, 1e9).scale).toBe(1);
+  });
+});

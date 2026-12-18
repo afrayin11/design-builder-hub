@@ -87,7 +87,12 @@ function Dashboard() {
       }
       if (i === 2) {
         if (typeof src !== "string") return;
-        const { rtd, rts } = await loadTargets(src);
+        // usual monthly sales, used only to spot a target sheet written in thousands or millions
+        const ym = new Set<number>(); let sRtd = 0, sRts = 0;
+        for (const part of partsRef.current) for (const r of part ?? []) { if (r.only === "c") continue; ym.add(r.y * 100 + r.m); if (r.rts) sRts += r.amt; else sRtd += r.amt; }
+        const mo = ym.size || 1;
+        const { rtd, rts } = await loadTargets(src, { rtd: sRtd / mo >= 1e6 ? sRtd / mo : 1e9, rts: sRts / mo >= 1e6 ? sRts / mo : 1e8 });
+        const unit = Math.max(rtd.scale, rts.scale), unitNote = unit > 1 ? ` · angka sheet dalam ${unit === 1e3 ? "ribuan" : "jutaan"}, dikali ${unit.toLocaleString("id-ID")}` : "";
         setTargets(rtd.total.map((v, m) => ({ rtd: Math.round(v), rts: Math.round(rts.total[m] ?? 0) })));
         const ids = [...new Set([...Object.keys(rtd.by), ...Object.keys(rts.by)])];
         setScoped((prev) => {
@@ -96,7 +101,7 @@ function Dashboard() {
           return next;
         });
         const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-        setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ Target dimuat · ${ids.length ? `${ids.length} salesman (${ids.join(", ")})` : "hanya baris total"} · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}` : x))); return;
+        setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ Target dimuat · ${ids.length ? `${ids.length} salesman (${ids.join(", ")})` : "hanya baris total"} · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}${unitNote}` : x))); return;
       }
       const rows = typeof src === "string" ? await fetchDms(src) : await parseDms(src);
       const n = partsRef.current.map((x, j) => (j === i ? rows : x));

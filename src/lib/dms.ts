@@ -4,6 +4,8 @@ import { classifyBrand, type Channel, type PackCat } from "@/lib/sosro-data";
 export interface DmsRow {
   y: number; m: number; d: number; ch: Channel; sales: string; cust: string; sku: string;
   brand: string; cat: PackCat | null; rts: boolean; amt: number; ctn: number; code: string; sale: boolean;
+  /** PACKAGING text, kept only for Fruit Tea rows (500 ml -> 450 ml packaging change) */
+  pk?: string;
   /** persisted summary rows: "v" = value only (no customer), "c" = customer total only */
   only?: "v" | "c";
 }
@@ -100,6 +102,7 @@ function mapRow(r: Record<string, string>): DmsRow | null {
     sales: salesId(sales), cust: g("NAMACUSTOMER") || g("KODECUSTOMER"), sku: g("NAMAPRODUK") || g("KODEPRODUK"),
     brand, cat: rts ? "RTS" : classifyBrand(cls), rts, amt, ctn: num(g("QTYSOLDCRT")) || num(g("QTYSOLD")),
     code: g("KODEPRODUK").trim(), sale: !isReturn && amt > 0 && (!tipe || tipe.includes("sales")),
+    ...(/FRUIT\s*TEA/.test(up) && g("PACKAGING") ? { pk: g("PACKAGING") } : {}),
   };
 }
 

@@ -3,7 +3,7 @@ import { AlertTriangle, Boxes, ChevronDown, Clock, Package, Search, Truck, Walle
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { RTS_STOCK_GROUPS, STOCK, TARGET_DOI } from "@/lib/sosro-data";
-import { catOfGroup, weightedDoi, type StockRow } from "@/lib/stock";
+import { catOfGroup, skuDemand, weightedDoi, type StockRow } from "@/lib/stock";
 import type { DmsRow } from "@/lib/dms";
 
 type Status = "all" | "kritis" | "waspada" | "aman" | "over";
@@ -26,8 +26,9 @@ const MOCK: StockRow[] = STOCK.map((s) => {
 const MOCK_AVG = Object.fromEntries(STOCK.map((s) => [s.code, { a3: s.avg, a6: s.avg * 0.93 }]));
 const MOCK_BDP = Object.fromEntries(STOCK.map((s) => [s.code, s.bdp]));
 
-type C = StockRow & { avg: number; b: number; eff: number; doi: number; req: number };
-const sumRow = (all: C[]) => { const list = all.filter((s) => !s.nonSale); return {
+type C = StockRow & { avg: number; b: number; eff: number; doi: number; req: number; /** file price, shown as the hint of the price input */ filePrice: number; manual: number; mergedInto?: string };
+// subtotals add up every SKU of the group; DOI alone leaves out SKUs without sales
+const sumRow = (list: C[]) => { return {
   ctn: list.reduce((a, s) => a + s.ctn, 0), bdp: list.reduce((a, s) => a + s.b, 0),
   pcs: list.reduce((a, s) => a + s.pcs, 0), avg: list.reduce((a, s) => a + s.avg, 0),
   req: list.reduce((a, s) => a + s.req, 0), val: list.reduce((a, s) => a + s.value, 0),
@@ -35,8 +36,8 @@ const sumRow = (all: C[]) => { const list = all.filter((s) => !s.nonSale); retur
 }; };
 const doiDays = (d: number | null) => (d == null ? "–" : `${d.toFixed(1)} Hari`);
 
-/** BDP input keeps its text locally; the table recalculates 400 ms after typing stops, or on blur / Enter. */
-const BdpCell = memo(function BdpCell({ code, value, onCommit }: { code: string; value: number; onCommit: (code: string, v: number) => void }) {
+/** Editable number cell (BDP, Harga / CTN): keeps its text locally; the table recalculates 400 ms after typing stops, or on blur / Enter. */
+const NumCell = memo(function NumCell({ code, value, onCommit, label, hint = "0", tone }: { code: string; value: number; onCommit: (code: string, v: number) => void; label: string; hint?: string; tone: "bdp" | "price" }) {
   const show = (v: number) => (v ? v.toLocaleString("id-ID") : "");
   const [txt, setTxt] = useState(show(value));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -44,10 +45,12 @@ const BdpCell = memo(function BdpCell({ code, value, onCommit }: { code: string;
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const commit = (s: string) => { if (timer.current) clearTimeout(timer.current); timer.current = null; onCommit(code, Number(s.replace(/[^0-9]/g, "")) || 0); };
   return (
-    <input aria-label={`BDP ${code}`} inputMode="numeric" value={txt} placeholder="0"
+    <input aria-label={`${label} ${code}`} inputMode="numeric" value={txt} placeholder={hint}
       onChange={(e) => { const s = show(Number(e.target.value.replace(/[^0-9]/g, "")) || 0); setTxt(s); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => commit(s), 400); }}
       onBlur={() => commit(txt)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-      className="w-20 rounded-md border border-warning/30 bg-warning/10 px-2 py-1 text-right tabular-nums text-warning outline-none placeholder:text-warning/40 focus:border-warning" />
+      className={cn("rounded-md border px-2 py-1 text-right tabular-nums outline-hidden", tone === "bdp"
+        ? "w-20 border-warning/30 bg-warning/10 text-warning placeholder:text-warning/40 focus:border-warning"
+        : "w-28 border-primary/25 bg-primary/5 font-semibold text-primary placeholder:font-normal placeholder:text-muted-foreground focus:border-primary")} />
   );
 });
 
@@ -60,39 +63,36 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
   const [basis, setBasis] = useState<"a3" | "a6">("a3");
   const [closed, setClosed] = useState<string[]>([]);
   const [bdp, setBdp] = useState<Record<string, number>>({});
+  // distributor purchase price per CTN typed by the user; empty = price from the stock file
+  const [prices, setPrices] = useState<Record<string, number>>({});
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     try { const d = JSON.parse(localStorage.getItem("sosro-bdp") || "null"); setBdp(d ?? MOCK_BDP); } catch { setBdp(MOCK_BDP); }
+    try { const d = JSON.parse(localStorage.getItem("sosro-stock-prices") || "null"); if (d && typeof d === "object") setPrices(d); } catch { /* keep empty */ }
     setLoaded(true);
   }, []);
+  useEffect(() => { if (loaded) localStorage.setItem("sosro-stock-prices", JSON.stringify(prices)); }, [prices, loaded]);
+  const commitPrice = useCallback((code: string, v: number) => setPrices((p) => { if ((p[code] ?? 0) === v) return p; const next = { ...p }; if (v) next[code] = v; else delete next[code]; return next; }), []);
   useEffect(() => { if (loaded) localStorage.setItem("sosro-bdp", JSON.stringify(bdp)); }, [bdp, loaded]);
   const commitBdp = useCallback((code: string, v: number) => setBdp((p) => ((p[code] ?? 0) === v ? p : { ...p, [code]: v })), []);
 
   const rows = stock ?? MOCK;
-  // Daily demand per SKU from sales transactions (last 90 / 180 days before latest transaction)
-  const avgMap = useMemo(() => {
-    if (!dms) return MOCK_AVG;
-    const t = (r: DmsRow) => Date.UTC(r.y, r.m - 1, r.d);
-    let last = 0;
-    for (const r of dms) if (r.sale) last = Math.max(last, t(r));
-    const D = 86400000, m: Record<string, { a3: number; a6: number }> = {};
-    for (const r of dms) {
-      if (!r.sale || !r.code) continue;
-      const age = (last - t(r)) / D;
-      if (age < 0 || age >= 180) continue;
-      const o = (m[r.code] ??= { a3: 0, a6: 0 });
-      o.a6 += r.ctn / 180; if (age < 90) o.a3 += r.ctn / 90;
-    }
-    return m;
-  }, [dms]);
+  // Daily demand per SKU from sales transactions (last 90 / 180 days), matched by code then name, Fruit Tea 500 ml folded into 450 ml
+  const { avg: avgMap, merged } = useMemo(() => (dms ? skuDemand(rows, dms) : { avg: MOCK_AVG, merged: {} as Record<string, string> }), [dms, rows]);
 
   const calc = useMemo<C[]>(() => rows.map((s) => {
-    const avg = s.nonSale ? 0 : (avgMap[s.code]?.[basis] ?? 0), b = bdp[s.code] ?? 0, eff = s.ctn + b;
+    const d = avgMap[s.code], sells = !!d && (d.a3 > 0 || d.a6 > 0);
+    // a product that sells is never a non-sale item, whatever the file value says
+    const nonSale = s.nonSale && !sells;
+    const avg = nonSale ? 0 : (d?.[basis] ?? 0), b = bdp[s.code] ?? 0, eff = s.ctn + b;
     const doi = avg ? eff / avg : eff ? Infinity : 0;
     const req = avg ? Math.max(0, Math.round((TARGET_DOI - doi) * avg)) : 0;
-    return { ...s, avg, b, eff, doi, req };
-  }), [rows, avgMap, basis, bdp]);
+    // manual price: value = effective stock x price; otherwise the value stated in the file
+    const manual = prices[s.code] ?? 0;
+    const into = merged[s.code];
+    return { ...s, nonSale, avg, b, eff, doi, req, filePrice: s.price, manual, price: manual || s.price, value: manual ? eff * manual : s.value, ...(into ? { mergedInto: into } : {}) };
+  }), [rows, avgMap, merged, basis, bdp, prices]);
   // Everything the table and cards show, recomputed only when stock figures or a filter actually change
   const { groups, items, byGroup, K, total, critical, doiRtd, doiRts } = useMemo(() => {
     const scoped = calc.filter((s) => macro === "all" || s.macro === macro);
@@ -108,7 +108,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
       doiRtd: weightedDoi(calc.filter((s) => s.macro === "RTD")), doiRts: weightedDoi(calc.filter((s) => s.macro === "RTS")),
     };
   }, [calc, macro, group, status, q]);
-  const nonSaleCount = useMemo(() => rows.filter((s) => s.nonSale).length, [rows]);
+  const nonSaleCount = useMemo(() => calc.filter((s) => s.nonSale).length, [calc]);
   const kpis = [
     { icon: Boxes, label: "Stock On-Hand", v: `${n(K.ctn)} CTN` },
     { icon: Truck, label: "In-Transit / BDP", v: `${n(K.bdp)} CTN` },
@@ -124,7 +124,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
     <div className="space-y-6">
       <div className="flex items-end gap-4">
         <span className="font-display text-4xl font-semibold text-primary"><Package className="h-9 w-9" /></span>
-        <div><h2 className="font-display text-xl font-semibold">Monitoring Stok & DOI Depo</h2><p className="text-sm text-muted-foreground">Posisi Stok per Tanggal: <span className="font-semibold text-primary">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `File stok DMS (${stock.length} SKU)` : "Data contoh"} · AVG {dms ? "dari transaksi DMS" : "contoh"}{nonSaleCount > 0 && ` · ${nonSaleCount} item non-jual (nilai 0) tidak dihitung`}</p></div>
+        <div><h2 className="font-display text-xl font-semibold">Monitoring Stok & DOI Depo</h2><p className="text-sm text-muted-foreground">Posisi Stok per Tanggal: <span className="font-semibold text-primary">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `File stok DMS (${stock.length} SKU)` : "Data contoh"} · AVG {dms ? "dari transaksi DMS" : "contoh"}{nonSaleCount > 0 && ` · ${nonSaleCount} item non-jual (nilai 0) tidak masuk DOI`}</p></div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">
@@ -180,7 +180,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
             <thead className="sticky top-0 z-10 bg-card text-muted-foreground">
               <tr className="border-b border-border">
                 <th className="sticky left-0 z-10 bg-card px-3 py-2.5 text-left">Kode</th><th className="px-3 text-left">Nama Produk</th><th className="px-3 text-left">Kemasan</th>
-                {["Harga / CTN", "Stock CTN", "BDP (edit)", "Stock PCS", "Stok Efektif", `AVG/Hari (${basis === "a3" ? "3M" : "6M"})`, "DOI", "Permintaan CTN", "Total Nilai Stok"].map((h) => <th key={h} className={c}>{h}</th>)}
+                {["Harga / CTN (edit)", "Stock CTN", "BDP (edit)", "Stock PCS", "Stok Efektif", `AVG/Hari (${basis === "a3" ? "3M" : "6M"})`, "DOI", "Permintaan CTN", "Total Nilai Stok"].map((h) => <th key={h} className={c}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -200,15 +200,17 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
                           <td className="sticky left-0 bg-card px-3 py-2.5 font-mono font-semibold">{s.code}</td>
                           <td className="whitespace-nowrap px-3">{s.name}{s.nonSale && <span className="ml-2 rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold uppercase">Non-jual</span>}</td>
                           <td className="whitespace-nowrap px-3 text-muted-foreground">{s.pack}</td>
-                          <td className={c}>{s.price ? rp(s.price) : "–"}</td>
+                          <td className="bg-primary/5 px-1.5 py-1 text-right">
+                            <NumCell code={s.code} value={s.manual} onCommit={commitPrice} label="Harga per CTN" hint={s.filePrice ? n(s.filePrice) : "isi harga"} tone="price" />
+                          </td>
                           <td className={c}>{n1(s.ctn)}</td>
                           <td className="bg-warning/10 px-1.5 py-1">
-                            <BdpCell code={s.code} value={s.b} onCommit={commitBdp} />
+                            <NumCell code={s.code} value={s.b} onCommit={commitBdp} label="BDP" tone="bdp" />
                           </td>
                           <td className={c}>{n(s.pcs)}</td>
                           <td className={cn(c, "font-semibold")}>{n1(s.eff)}</td>
                           <td className={c}>{n1(s.avg)}</td>
-                          <td className={c}>{st ? <span className={cn("rounded-full px-2 py-0.5", st.cls)}>{doiTxt(s.doi)} · {st.label}</span> : <span className="text-muted-foreground">{s.nonSale ? "non-jual" : "tidak ada penjualan"}</span>}</td>
+                          <td className={c}>{st ? <span className={cn("rounded-full px-2 py-0.5", st.cls)}>{doiTxt(s.doi)} · {st.label}</span> : <span className="text-muted-foreground">{s.nonSale ? "non-jual" : s.mergedInto ? `digabung ke ${s.mergedInto}` : "tidak ada penjualan"}</span>}</td>
                           <td className={cn(c, s.req > 0 && "font-semibold text-primary")}>{s.req ? n(s.req) : "–"}</td>
                           <td className={c}>{rp(s.value)}</td>
                         </tr>
