@@ -691,7 +691,7 @@ function BrandSlide({ period, setPeriod, factor, mScale, yScale, perLabel, pack 
                 <Fragment key={r.cat}>
                 <tr className="cursor-pointer border-b border-border/60 hover:bg-surface/50" onClick={() => setOpen(open === r.cat ? null : r.cat)}>
                   <td className="py-3"><div className="flex items-center gap-2"><ChevronDown className={cn("h-3.5 w-3.5 text-muted-foreground transition-transform", open !== r.cat && "-rotate-90")} /><span className="h-2.5 w-2.5 rounded-full" style={{ background: CHART_COLORS[i] }} /><div><p className="font-semibold">{r.cat}</p><p className="text-xs text-muted-foreground">{r.brand}</p></div></div></td>
-                  <td className="whitespace-nowrap text-right tabular-nums">{Math.round(r.vol).toLocaleString("id-ID")}</td>
+                  <td className="whitespace-nowrap text-right tabular-nums">{r.vol.toLocaleString("id-ID", { maximumFractionDigits: 3 })}</td>
                   <td className="whitespace-nowrap text-right tabular-nums">{fmt(r.val)}</td>
                   <td className="text-right tabular-nums">{pct(r.val / total)}</td>
                   <td className="text-right"><span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold", r.gwt >= 0 ? "bg-success/15 text-success" : "bg-danger/15 text-danger")}>{r.gwt >= 0 ? "+" : ""}{pct(r.gwt)}</span></td>
@@ -701,7 +701,7 @@ function BrandSlide({ period, setPeriod, factor, mScale, yScale, perLabel, pack 
                   return (
                     <tr key={b} className="border-b border-border/40 bg-surface/30 text-xs">
                       <td className="py-2 pl-10 text-muted-foreground">{b}</td>
-                      <td className="text-right tabular-nums">{Math.round(r.vol * w).toLocaleString("id-ID")}</td>
+                      <td className="text-right tabular-nums">{(r.vol * w).toLocaleString("id-ID", { maximumFractionDigits: 3 })}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">{fmt(r.val * w)}</td>
                       <td className="text-right tabular-nums">{pct((r.val * w) / total)}</td><td />
                     </tr>
@@ -709,7 +709,7 @@ function BrandSlide({ period, setPeriod, factor, mScale, yScale, perLabel, pack 
                 })}
                 </Fragment>
               ))}
-              <tr className="font-bold"><td className="py-3">TOTAL</td><td className="text-right tabular-nums">{Math.round(totalVol).toLocaleString("id-ID")}</td><td className="whitespace-nowrap text-right tabular-nums">{fmt(total)}</td><td className="text-right">100%</td>
+              <tr className="font-bold"><td className="py-3">TOTAL</td><td className="text-right tabular-nums">{totalVol.toLocaleString("id-ID", { maximumFractionDigits: 3 })}</td><td className="whitespace-nowrap text-right tabular-nums">{fmt(total)}</td><td className="text-right">100%</td>
                 <td className="text-right"><span className={cn("rounded-full px-2 py-0.5 text-xs", total >= lyTotal ? "bg-success/15 text-success" : "bg-danger/15 text-danger")}>{total >= lyTotal ? "+" : ""}{pct(total / lyTotal - 1)}</span></td></tr>
             </tbody>
           </table>

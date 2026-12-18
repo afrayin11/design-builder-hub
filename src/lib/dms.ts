@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import { classifyBrand, type Channel, type PackCat } from "@/lib/sosro-data";
+import { parseNum } from "@/lib/num";
 
 export interface DmsRow {
   y: number; m: number; d: number; ch: Channel; sales: string; cust: string; sku: string;
@@ -76,6 +77,15 @@ function parseDate(v: string, bulan = 0): { y: number; m: number; d: number } | 
 
 const num = dmsNum;
 const RTS_KEYS = ["GUNUNG SLAMAT", "BOTOL BIRU", "BOTOL HIJAU", "POCI", "CELUP"];
+// Headers are normalized before mapping; use the first populated column, including a valid zero.
+const VOLUME_KEYS = ["QTYSOLDCRT", "QTYSOLD", "QTYCTN", "CTN", "KRAT", "VOLUME"];
+function cartonVolume(r: Record<string, string>): number {
+  for (const key of VOLUME_KEYS) {
+    const raw = r[key];
+    if (raw != null && raw.trim() !== "") return parseNum(raw);
+  }
+  return 0;
+}
 
 function mapRow(r: Record<string, string>): DmsRow | null {
   const g = (k: string) => r[k] ?? "";
@@ -104,7 +114,7 @@ function mapRow(r: Record<string, string>): DmsRow | null {
     y, m, d: dt?.d ?? 1,
     ch: master.channel,
     sales: salesId(sales), cust: g("NAMACUSTOMER") || g("KODECUSTOMER"), sku: g("NAMAPRODUK") || g("KODEPRODUK"),
-    brand, cat: rts ? "RTS" : classifyBrand(cls), rts, amt, ctn: num(g("QTYSOLDCRT")) || num(g("QTYSOLD")),
+    brand, cat: rts ? "RTS" : classifyBrand(cls), rts, amt, ctn: cartonVolume(r),
     code: g("KODEPRODUK").trim(), sale: !isReturn && amt > 0 && (!tipe || tipe.includes("sales")),
     ...(/FRUIT\s*TEA/.test(up) && g("PACKAGING") ? { pk: g("PACKAGING") } : {}),
   };
@@ -123,7 +133,7 @@ export function parseDms(input: string | File): Promise<DmsRow[]> {
     const out: DmsRow[] = [];
     Papa.parse<Record<string, string>>(input as File, {
       header: true, skipEmptyLines: true, worker: false,
-      transformHeader: (h) => h.trim().toUpperCase().replace(/\s+/g, ""),
+      transformHeader: (h) => h.trim().toUpperCase().replace(/[\s_]+/g, ""),
       chunk: (res) => { for (const r of res.data) { const x = mapRow(r); if (x) out.push(x); } },
       complete: () => resolve(out), error: (e: Error) => reject(e),
     });
@@ -169,7 +179,7 @@ export function saveSummary(rows: DmsRow[]) {
   }
   const sum: Summary = {
     v: 1, byMonth,
-    rows: [...v.values()].map((r) => [r.y, r.m, r.d, r.sales, r.ch, r.cat, r.rts ? 1 : 0, Math.round(r.amt), Math.round(r.ctn * 100) / 100]),
+    rows: [...v.values()].map((r) => [r.y, r.m, r.d, r.sales, r.ch, r.cat, r.rts ? 1 : 0, Math.round(r.amt), r.ctn]),
     cust: [...c.values()].filter((r) => r.amt).map((r) => [r.y, r.m, r.sales, r.ch, r.cust, Math.round(r.amt)]),
   };
   try { localStorage.setItem(SUMMARY_KEY, JSON.stringify(sum)); } catch { /* quota */ }
