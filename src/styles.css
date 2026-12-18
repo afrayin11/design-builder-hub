@@ -59,6 +59,14 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-accent-gold: var(--accent-gold);
+  --color-highlight: var(--highlight);
+  --color-hero-from: var(--hero-from);
+  --color-hero-to: var(--hero-to);
+  --color-kpi-forest: var(--kpi-forest);
+  --color-kpi-deficit: var(--kpi-deficit);
+  --color-kpi-surplus: var(--kpi-surplus);
+  --color-kpi-teal: var(--kpi-teal);
+  --color-kpi-olive: var(--kpi-olive);
   --shadow-elevated: var(--shadow-elevated);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -71,50 +79,56 @@
 }
 
 :root {
-  --radius: 1.1rem;
-  --background: oklch(0.14 0.012 45);
-  --foreground: oklch(0.97 0.01 110);
-  --card: oklch(0.2 0.014 45);
-  --card-foreground: oklch(0.97 0.01 110);
-  --surface: oklch(0.25 0.016 45);
-  --popover: oklch(0.21 0.014 45);
-  --popover-foreground: oklch(0.97 0.01 110);
-  --primary: oklch(0.7 0.19 40);
-  --primary-foreground: oklch(0.99 0.005 60);
-  --secondary: oklch(0.26 0.014 45);
-  --secondary-foreground: oklch(0.95 0.01 110);
-  --muted: oklch(0.26 0.014 45);
-  --muted-foreground: oklch(0.7 0.02 60);
-  --accent: oklch(0.29 0.018 45);
-  --accent-foreground: oklch(0.97 0.01 110);
-  --destructive: oklch(0.66 0.2 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --success: oklch(0.78 0.17 150);
-  --danger: oklch(0.68 0.2 25);
-  --warning: oklch(0.82 0.16 75);
-  --info: oklch(0.72 0.14 240);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.7 0.19 40);
-  --chart-1: oklch(0.7 0.19 40);
-  --chart-2: oklch(0.45 0.03 50);
-  --chart-3: oklch(0.76 0.13 190);
-  --chart-4: oklch(0.84 0.16 85);
-  --chart-5: oklch(0.7 0.18 330);
-  --sidebar: oklch(0.12 0.01 45);
-  --sidebar-foreground: oklch(0.97 0.01 110);
-  --sidebar-primary: oklch(0.7 0.19 40);
-  --sidebar-primary-foreground: oklch(0.99 0.005 60);
-  --sidebar-accent: oklch(0.24 0.016 45);
-  --sidebar-accent-foreground: oklch(0.97 0.01 110);
-  --sidebar-border: oklch(1 0 0 / 8%);
-  --sidebar-ring: oklch(0.7 0.19 40);
-  --accent-gold: oklch(0.84 0.16 85);
-  --shadow-elevated: 0 1px 0 0 oklch(1 0 0 / 6%) inset, 0 10px 30px -12px oklch(0 0 0 / 60%);
-  --glow-primary: 0 0 0 1px color-mix(in oklab, var(--primary) 30%, transparent), 0 20px 50px -20px color-mix(in oklab, var(--primary) 45%, transparent);
+  --radius: 1rem;
+  --background: oklch(0.959 0.007 152);
+  --foreground: oklch(0.259 0.031 260);
+  --card: oklch(1.000 0.000 90);
+  --card-foreground: oklch(0.259 0.031 260);
+  --surface: oklch(0.941 0.012 154);
+  --popover: oklch(1.000 0.000 90);
+  --popover-foreground: oklch(0.259 0.031 260);
+  --primary: oklch(0.323 0.058 168);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.941 0.012 154);
+  --secondary-foreground: oklch(0.259 0.031 260);
+  --muted: oklch(0.941 0.012 154);
+  --muted-foreground: oklch(0.492 0.022 162);
+  --accent: oklch(0.913 0.018 156);
+  --accent-foreground: oklch(0.259 0.031 260);
+  --destructive: oklch(0.505 0.190 28);
+  --destructive-foreground: oklch(1 0 0);
+  --success: oklch(0.527 0.137 150);
+  --danger: oklch(0.505 0.190 28);
+  --warning: oklch(0.555 0.146 49);
+  --info: oklch(0.488 0.217 264);
+  --highlight: oklch(0.879 0.153 92);
+  --border: oklch(0.852 0.022 159);
+  --input: oklch(0.852 0.022 159);
+  --ring: oklch(0.448 0.108 151);
+  --chart-1: oklch(0.448 0.108 151);
+  --chart-2: oklch(0.735 0.048 162);
+  --chart-3: oklch(0.511 0.086 186);
+  --chart-4: oklch(0.555 0.146 49);
+  --chart-5: oklch(0.532 0.141 132);
+  --hero-from: oklch(0.323 0.058 168);
+  --hero-to: oklch(0.393 0.090 153);
+  --kpi-forest: oklch(0.323 0.058 168);
+  --kpi-deficit: oklch(0.444 0.161 27);
+  --kpi-surplus: oklch(0.527 0.137 150);
+  --kpi-teal: oklch(0.511 0.086 186);
+  --kpi-olive: oklch(0.532 0.141 132);
+  --sidebar: oklch(1.000 0.000 90);
+  --sidebar-foreground: oklch(0.259 0.031 260);
+  --sidebar-primary: oklch(0.323 0.058 168);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.941 0.012 154);
+  --sidebar-accent-foreground: oklch(0.259 0.031 260);
+  --sidebar-border: oklch(0.852 0.022 159);
+  --sidebar-ring: oklch(0.448 0.108 151);
+  --accent-gold: oklch(0.555 0.146 49);
+  --shadow-elevated: 0 1px 2px 0 color-mix(in oklab, var(--primary) 10%, transparent), 0 8px 24px -16px color-mix(in oklab, var(--primary) 35%, transparent);
+  --glow-primary: 0 6px 18px -10px color-mix(in oklab, var(--primary) 55%, transparent);
 }
-
-
 
 @layer base {
   * {
@@ -128,15 +142,29 @@
 }
 
 @utility glass-card {
-  background: linear-gradient(160deg, color-mix(in oklab, var(--card) 88%, var(--foreground) 12%), var(--card) 55%);
+  background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-elevated);
-  backdrop-filter: blur(12px);
-  transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease;
-  &:hover { transform: translateY(-3px); border-color: color-mix(in oklab, var(--primary) 40%, transparent); box-shadow: var(--shadow-elevated), 0 18px 40px -20px color-mix(in oklab, var(--primary) 45%, transparent); }
+  transition: border-color .2s ease;
+  &:hover { border-color: color-mix(in oklab, var(--primary) 45%, var(--border)); }
 }
 @utility glow-primary { box-shadow: var(--glow-primary); }
 @layer base { body { font-family: var(--font-sans); } .font-display { font-family: var(--font-display); } }
 
 @utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+
+/* Print / Save as PDF: landscape, chrome hidden via print:hidden, nothing clipped */
+@page { size: A4 landscape; margin: 10mm; }
+@media print {
+  body { background: var(--card); }
+  * { print-color-adjust: exact; }
+  .sticky { position: static !important; }
+  .overflow-auto, .overflow-x-auto, .overflow-hidden { overflow: visible !important; max-height: none !important; }
+  .glass-card { box-shadow: none; break-inside: avoid; }
+  .recharts-wrapper { max-width: 100% !important; }
+  .recharts-surface { max-width: 100%; }
+  tr { break-inside: avoid; }
+  table { font-size: 9px; }
+  table th, table td { padding-left: 4px !important; padding-right: 4px !important; }
+}

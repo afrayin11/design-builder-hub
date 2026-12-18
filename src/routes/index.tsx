@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Activity, BarChart3, ChevronDown, Gauge, LayoutDashboard, PieChart as PieIcon, Search, Settings,
   Table2, Target, CalendarDays, TrendingDown, TrendingUp, Users, Wallet, Scale, Link2, Warehouse,
+  ChevronLeft, ChevronRight, Database, Maximize, Minimize, Printer, RotateCcw, SlidersHorizontal, Sparkles,
 } from "lucide-react";
 import {
   Bar, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -17,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { StockMonitor } from "@/components/StockMonitor";
 import { PACKAGING, type Period, CHANNELS, CLOSED_MONTHS, MONTHS, MONTHS_ID, YEARS, JUTA, CATEGORY_MAP, type PackCat, OUTLETS, REPS, TOTAL_WEIGHT, monthly, type Channel, type Rep } from "@/lib/sosro-data";
 import { loadStock, type StockRow } from "@/lib/stock";
+import { buildInsights } from "@/lib/insights";
 import { fetchDms, parseDms, saveSummary, loadSummary, type DmsRow } from "@/lib/dms";
 type PackRow = (typeof PACKAGING)[number];
 type Outlet = { name: string; channel?: string | undefined; value: number };
@@ -64,6 +66,8 @@ function Dashboard() {
   const [scoped, setScoped] = useState<Record<string, Tg>>({});
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
+  const [present, setPresent] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [sheets, setSheets] = useState<string[]>(["", "", "", ""]);
   const [dmsParts, setDmsParts] = useState<(DmsRow[] | null)[]>([null, null]);
   const [syncMsg, setSyncMsg] = useState<string[]>(["", "", "", ""]);
@@ -206,65 +210,127 @@ function Dashboard() {
   const yScale = yd.reduce((a, d) => a + d.rtdR + d.rtsR, 0) / refY;
   const perLabel = `${MONTHS_ID[month]} ${year}`;
 
+  const insights = buildInsights({
+    real, target: target > 1 ? target : 0, ly, rtd: cm.rtdR * factor, period: `${perLabel} (s/d ${cutLabel})`, prevYear: year - 1, fmt,
+    outlets: agg ? agg.outlets : OUTLETS.map((o) => ({ name: o.name, value: o.value * factor * yScale })),
+  });
+  const SLIDES = ["Performance", "Brand & Packaging", "Pareto", "Stok & DOI"];
+  const slide = view === "stock" ? 3 : tab;
+  const goSlide = (i: number) => { const k = (i + 4) % 4; if (k === 3) setView("stock"); else { setView("exec"); setTab(k); } };
+  const resetFilters = () => { setChannel("All"); setSelected(reps.map((r) => r.id)); setYear(2026); setMonth(9); setCutoff("daily"); setCat("all"); setSearch(""); };
+  // Presentation mode: arrow keys move between slides, Esc exits
+  useEffect(() => {
+    if (!present || settingsOpen) return;
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && /INPUT|SELECT|TEXTAREA/.test(t.tagName)) return;
+      if (e.key === "Escape") setPresent(false);
+      if (e.key === "ArrowRight") goSlide(slide + 1);
+      if (e.key === "ArrowLeft") goSlide(slide - 1);
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [present, settingsOpen, slide]);
+  // Print: lay the page out at A4-landscape width first so charts redraw to fit, then open the print dialog
+  useEffect(() => {
+    if (!printing) return;
+    const done = () => setPrinting(false);
+    window.addEventListener("afterprint", done);
+    const t = setTimeout(() => window.print(), 500);
+    return () => { clearTimeout(t); window.removeEventListener("afterprint", done); };
+  }, [printing]);
+  const lean = present || printing;
+  const heroPill = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-primary-foreground/15 px-3 py-1.5 text-xs font-semibold";
+  const heroBtn = "inline-flex h-9 items-center gap-2 rounded-full border border-primary-foreground/30 px-3.5 text-sm font-semibold transition-colors hover:bg-primary-foreground/15";
+  const sel = "h-9 rounded-full border border-border bg-card px-3 text-xs font-semibold text-foreground";
+
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <aside className="sticky top-0 hidden h-screen w-20 flex-col items-center gap-3 border-r border-sidebar-border bg-sidebar py-6 md:flex">
-        <div className="mb-6 grid h-11 w-11 place-items-center rounded-2xl bg-primary text-primary-foreground glow-primary"><Activity className="h-5 w-5" /></div>
-        {([["exec", LayoutDashboard, "Executive Dashboard"], ["stock", Warehouse, "Monitoring Stok & DOI Depo"]] as const).map(([v, I, l]) => (
-          <button key={v} onClick={() => setView(v)} aria-label={l} title={l}
-            className={cn("grid h-11 w-11 place-items-center rounded-2xl transition-colors", view === v ? "bg-sidebar-accent text-primary" : "text-muted-foreground hover:text-foreground")}>
-            <I className="h-5 w-5" />
-          </button>
-        ))}
-        <button onClick={() => setSettingsOpen(true)} aria-label="Data & Target Settings" title="Data & Target Settings" className="grid h-11 w-11 place-items-center rounded-2xl text-muted-foreground hover:text-foreground"><Settings className="h-5 w-5" /></button>
-      </aside>
+    <div className={cn("flex min-h-screen bg-background text-foreground", printing && "w-[277mm]")}>
+      {!lean && (
+        <aside className="sticky top-0 hidden h-screen w-20 flex-col items-center gap-3 border-r border-sidebar-border bg-sidebar py-6 print:hidden! md:flex">
+          <div className="mb-6 grid h-11 w-11 place-items-center rounded-2xl bg-primary text-primary-foreground"><Activity className="h-5 w-5" /></div>
+          {([["exec", LayoutDashboard, "Executive Dashboard"], ["stock", Warehouse, "Monitoring Stok & DOI Depo"]] as const).map(([v, I, l]) => (
+            <button key={v} onClick={() => setView(v)} aria-label={l} title={l}
+              className={cn("grid h-11 w-11 place-items-center rounded-2xl transition-colors", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")}>
+              <I className="h-5 w-5" />
+            </button>
+          ))}
+          <button onClick={() => setSettingsOpen(true)} aria-label="Data & Target Settings" title="Data & Target Settings" className="grid h-11 w-11 place-items-center rounded-2xl text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"><Settings className="h-5 w-5" /></button>
+        </aside>
+      )}
 
       <div className="flex-1 min-w-0">
-        <header className="sticky top-0 z-30 border-b border-border bg-background/80 backdrop-blur-xl">
-          <div className="flex flex-wrap items-center gap-3 px-4 pt-4 pb-3 sm:px-5 lg:px-8">
-            <div className="flex w-full min-w-0 items-center gap-3 md:mr-auto md:w-auto">
-              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground glow-primary md:hidden"><Activity className="h-5 w-5" /></div>
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground sm:text-xs"><span className="sm:hidden">Sosro · </span>Executive Monitoring</p>
-                <h1 className="truncate font-display text-lg font-bold sm:text-xl lg:text-2xl"><span className="hidden sm:inline">Sosro Distribution </span><span className="text-primary">Command Center</span></h1>
+        <main className="space-y-4 p-3 pb-28 print:p-0 sm:p-5 md:space-y-5 md:pb-8 lg:p-7">
+          <header className="rounded-3xl bg-linear-to-r from-hero-from to-hero-to p-5 text-primary-foreground shadow-elevated print:hidden sm:p-6 lg:p-7">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+              <div className="min-w-0 flex-1 basis-72">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-primary-foreground/70">Executive Monitoring · Laporan Bulanan</p>
+                <h1 className="mt-1 font-display text-2xl font-bold leading-tight sm:text-3xl lg:text-4xl">Sosro Distribution Command Center</h1>
+                <p className="mt-1.5 text-sm text-primary-foreground/80">{perLabel} · {channel === "All" ? "Semua Channel" : channel} · {selected.length} salesman</p>
               </div>
-              <span className="shrink-0 rounded-full bg-accent-gold/15 px-3 py-1 text-xs font-bold text-accent-gold md:hidden">{MONTHS[month]} {year}</span>
-              <button onClick={() => setSettingsOpen(true)} aria-label="Data & Target" className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-border bg-card md:hidden"><Settings className="h-4 w-4 text-primary" /></button>
+              <div className="flex flex-col gap-2.5 md:items-end">
+                <div className="flex flex-wrap gap-2 md:justify-end">
+                  <span className={heroPill}><Database className="h-3.5 w-3.5" />{dms ? `${dms.length.toLocaleString("id-ID")} baris data DMS` : "Data contoh (sheet belum terhubung)"}</span>
+                  <span className={heroPill}><CalendarDays className="h-3.5 w-3.5" />Cut-off per: {cutLabel}</span>
+                </div>
+                <div className="flex flex-wrap gap-2 md:justify-end">
+                  <button onClick={() => setPresent(!present)} aria-pressed={present} className={cn(heroBtn, present && "bg-primary-foreground text-primary hover:bg-primary-foreground")}>
+                    {present ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}{present ? "Keluar Presentasi" : "Mode Presentasi"}
+                  </button>
+                  <button onClick={() => setPrinting(true)} className={heroBtn}><Printer className="h-4 w-4" />Cetak / PDF</button>
+                  <SettingsModal open={settingsOpen} setOpen={setSettingsOpen} targetAdj={targetAdj} setTargetAdj={setTargetAdj} targets={targets} setTargets={setTargets} scoped={scoped} setScoped={setScoped} reps={reps} mode={targetMode} setMode={setTargetMode} sheets={sheets} setSheets={setSheets} onSync={loadSheet} syncMsg={syncMsg} />
+                </div>
+              </div>
             </div>
-            <div className="relative w-full md:hidden">
-              <Search className="absolute left-4 top-3 h-4 w-4 text-muted-foreground" />
-              <input value={search} onChange={(e) => { setSearch(e.target.value); if (e.target.value && view === "exec" && tab !== 2) setView("stock"); }} placeholder="Cari produk, salesman, outlet..."
-                className="h-10 w-full rounded-full border border-border bg-card pl-10 pr-4 text-sm shadow-sm outline-none placeholder:text-muted-foreground focus:border-primary" />
-            </div>
-            <div className="no-scrollbar flex max-w-full overflow-x-auto rounded-full border border-border bg-card p-1 shadow-sm">
-              {(["All", ...CHANNELS] as const).map((c) => (
-                <button key={c} onClick={() => pickChannel(c)}
-                  className={cn("shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors", channel === c ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{c}</button>
-              ))}
-            </div>
-            <RepPicker reps={reps} selected={selected} setSelected={setSelected} />
-            <div className="hidden md:block"><SettingsModal open={settingsOpen} setOpen={setSettingsOpen} targetAdj={targetAdj} setTargetAdj={setTargetAdj} targets={targets} setTargets={setTargets} scoped={scoped} setScoped={setScoped} reps={reps} mode={targetMode} setMode={setTargetMode} sheets={sheets} setSheets={setSheets} onSync={loadSheet} syncMsg={syncMsg} /></div>
+          </header>
+          <div className="hidden border-b border-border pb-2 print:block">
+            <h1 className="font-display text-xl font-bold text-primary">Sosro Distribution Command Center</h1>
+            <p className="text-xs text-muted-foreground">{perLabel} · Cut-off per: {cutLabel} · {channel === "All" ? "Semua Channel" : channel} · {selected.length} salesman</p>
           </div>
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-4 pb-3 sm:px-5 md:flex-wrap lg:px-8 [&>*]:shrink-0">
-            <CalendarDays className="h-4 w-4 text-primary" />
-            <select aria-label="Filter Tahun" value={year} onChange={(e) => setYear(+e.target.value)} className="h-8 rounded-full border border-border bg-card px-3 text-xs font-semibold text-foreground">{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</select>
-            <select aria-label="Filter Bulan" value={month} onChange={(e) => setMonth(+e.target.value)} className="h-8 rounded-full border border-border bg-card px-3 text-xs font-semibold text-foreground">{MONTHS_ID.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
-            <div className="flex rounded-full border border-border bg-card p-1">
-              {([["full", "Akhir Bulan / Full Month"], ["daily", "Harian Berjalan / Cut-off Hari Ini"]] as const).map(([k, l]) => (
-                <button key={k} onClick={() => setCutoff(k)} className={cn("rounded-full px-3 py-1 text-xs font-semibold", cutoff === k ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>{l}</button>
-              ))}
-            </div>
-            <span className="rounded-full bg-primary/15 px-3 py-1 text-xs font-semibold text-primary">Cut-off per: {cutLabel}</span>
-            <span className={cn("rounded-full px-3 py-1 text-xs font-semibold", dms ? "bg-success/15 text-success" : "bg-surface text-muted-foreground")}>{dms ? `Data DMS · ${dms.length.toLocaleString("id-ID")} baris` : "Data contoh (sheet belum terhubung)"}</span>
-          </div>
-          <div className="hidden flex-wrap gap-1 px-5 pb-3 md:flex lg:px-8">
-            {view === "exec" && ["Performance", "Brand & Packaging", "Pareto"].map((t, i) => (
-              <button key={t} onClick={() => setTab(i)} className={cn("rounded-full px-3 py-1 text-xs font-semibold", tab === i ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground")}>{t}</button>
-            ))}
-          </div>
-        </header>
 
-        <main className="space-y-5 p-4 pb-28 sm:p-5 md:space-y-6 md:pb-8 lg:p-8">
+          {!lean && (
+            <section aria-label="Filter Laporan" className="glass-card space-y-3 p-4 print:hidden sm:px-5">
+              <div className="flex items-center justify-between gap-3">
+                <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-muted-foreground"><SlidersHorizontal className="h-4 w-4 text-primary" />Filter Laporan</p>
+                <button onClick={resetFilters} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:border-primary hover:text-primary"><RotateCcw className="h-3.5 w-3.5" />Reset Filter</button>
+              </div>
+              <div className="relative md:hidden">
+                <Search className="absolute left-4 top-3 h-4 w-4 text-muted-foreground" />
+                <input value={search} onChange={(e) => { setSearch(e.target.value); if (e.target.value && view === "exec" && tab !== 2) setView("stock"); }} placeholder="Cari produk, salesman, outlet..."
+                  className="h-10 w-full rounded-full border border-border bg-card pl-10 pr-4 text-sm outline-hidden placeholder:text-muted-foreground focus:border-primary" />
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="no-scrollbar flex max-w-full overflow-x-auto rounded-full border border-border bg-surface p-1">
+                  {(["All", ...CHANNELS] as const).map((c) => (
+                    <button key={c} onClick={() => pickChannel(c)}
+                      className={cn("shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors", channel === c ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{c}</button>
+                  ))}
+                </div>
+                <RepPicker reps={reps} selected={selected} setSelected={setSelected} />
+                <select aria-label="Filter Tahun" value={year} onChange={(e) => setYear(+e.target.value)} className={sel}>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</select>
+                <select aria-label="Filter Bulan" value={month} onChange={(e) => setMonth(+e.target.value)} className={sel}>{MONTHS_ID.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
+                <div className="no-scrollbar flex max-w-full overflow-x-auto rounded-full border border-border bg-surface p-1">
+                  {([["full", "Akhir Bulan / Full Month"], ["daily", "Harian Berjalan / Cut-off Hari Ini"]] as const).map(([k, l]) => (
+                    <button key={k} onClick={() => setCutoff(k)} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold", cutoff === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{l}</button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          <nav aria-label="Slide presentasi" className="sticky top-2 z-30 hidden items-center gap-1.5 rounded-2xl border border-border bg-card/95 p-1.5 shadow-elevated backdrop-blur-md print:hidden! md:flex">
+            <button onClick={() => goSlide(slide - 1)} aria-label="Slide sebelumnya" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-surface hover:text-foreground"><ChevronLeft className="h-5 w-5" /></button>
+            <div className="grid min-w-0 flex-1 grid-cols-4 gap-1.5">
+              {SLIDES.map((t, i) => (
+                <button key={t} onClick={() => goSlide(i)} aria-current={slide === i ? "page" : undefined}
+                  className={cn("flex h-11 min-w-0 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors", slide === i ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-surface hover:text-foreground")}>
+                  <span className="font-display text-xs opacity-70">0{i + 1}</span><span className="truncate">{t}</span>
+                </button>
+              ))}
+            </div>
+            <button onClick={() => goSlide(slide + 1)} aria-label="Slide berikutnya" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-surface hover:text-foreground"><ChevronRight className="h-5 w-5" /></button>
+          </nav>
+
           {view === "stock" && <StockMonitor cutoffLabel={cutLabel} stock={stock} dms={dms} search={search} />}
           {view === "exec" && tab === 0 && (
             <>
@@ -275,40 +341,51 @@ function Dashboard() {
                   <button onClick={() => setSettingsOpen(true)} className="ml-auto rounded-full bg-warning px-3 py-0.5 text-[11px] font-bold text-background">Isi Target</button>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
-                <div className="glass-card relative overflow-hidden p-4 sm:p-5 glow-primary">
-                  <CardHead icon={Target} label="Realisasi vs Target" />
-                  <p className="mt-4 whitespace-nowrap font-display text-xl font-bold sm:text-3xl" title={rpFull(real)}>{fmt(real)}</p>
-                  <p className="whitespace-nowrap text-sm text-muted-foreground" title={rpFull(target)}>dari {fmt(target)}</p>
-                  <div className="mt-4 h-2 overflow-hidden rounded-full bg-surface">
-                    <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (real / target) * 100)}%` }} />
+              <div className="grid grid-cols-2 gap-3 print:grid-cols-4 md:gap-4 xl:grid-cols-4">
+                <Kpi tone="bg-kpi-forest" icon={Target} label="Realisasi vs Target">
+                  <p className="mt-3 whitespace-nowrap font-display text-xl font-bold sm:text-3xl" title={rpFull(real)}>{fmt(real)}</p>
+                  <p className="whitespace-nowrap text-sm text-primary-foreground/80" title={rpFull(target)}>dari {fmt(target)}</p>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-primary-foreground/25">
+                    <div className="h-full rounded-full bg-primary-foreground" style={{ width: `${Math.min(100, (real / target) * 100)}%` }} />
                   </div>
-                  <p className="mt-2 text-xs font-semibold text-primary">{pct(real / target)} Ach</p>
-                </div>
-                <div className="glass-card p-4 sm:p-5">
-                  <CardHead icon={Wallet} label="Net Gap Value" />
-                  <p className={cn("mt-4 whitespace-nowrap font-display text-xl font-bold sm:text-3xl", gap < 0 ? "text-danger" : "text-success")} title={rpFull(gap)}>{fmt(gap)}</p>
-                  <span className={cn("mt-3 inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold", gap < 0 ? "bg-danger/15 text-danger" : "bg-success/15 text-success")}>
+                  <p className="mt-2 text-xs font-bold">{pct(real / target)} Ach</p>
+                </Kpi>
+                <Kpi tone={gap < 0 ? "bg-kpi-deficit" : "bg-kpi-surplus"} icon={Wallet} label="Net Gap Value">
+                  <p className="mt-3 whitespace-nowrap font-display text-xl font-bold sm:text-3xl" title={rpFull(gap)}>{fmt(gap)}</p>
+                  <span className="mt-3 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-primary-foreground/20 px-2.5 py-1 text-xs font-bold">
                     {gap < 0 ? <TrendingDown className="h-3.5 w-3.5" /> : <TrendingUp className="h-3.5 w-3.5" />}{gap < 0 ? "Defisit" : "Surplus"}
                   </span>
-                </div>
-                <div className="glass-card p-4 sm:p-5">
-                  <CardHead icon={TrendingUp} label="Growth YoY (bulan)" />
-                  <p className={cn("mt-4 font-display text-xl font-bold sm:text-3xl", growth < 0 ? "text-danger" : "text-success")}>{growth >= 0 ? "+" : ""}{pct(growth)}</p>
-                  <p className="mt-1 whitespace-nowrap text-sm text-muted-foreground">{year} vs {year - 1} · {fmt(ly)} LY</p>
-                </div>
-                <div className="glass-card p-4 sm:p-5">
-                  <CardHead icon={Scale} label="RTD vs RTS Share" />
-                  <div className="mt-4 flex items-end justify-between font-display">
-                    <span className="text-3xl font-semibold text-primary">{Math.round(rtdShare * 100)}%</span>
-                    <span className="text-xl font-semibold text-chart-3">{100 - Math.round(rtdShare * 100)}%</span>
+                </Kpi>
+                <Kpi tone="bg-kpi-teal" icon={growth < 0 ? TrendingDown : TrendingUp} label="Growth YoY (bulan)">
+                  <p className="mt-3 font-display text-xl font-bold sm:text-3xl">{growth >= 0 ? "▲ +" : "▼ "}{pct(growth)}</p>
+                  <p className="mt-1 whitespace-nowrap text-sm text-primary-foreground/80">{year} vs {year - 1} · {fmt(ly)} LY</p>
+                </Kpi>
+                <Kpi tone="bg-kpi-olive" icon={Scale} label="RTD vs RTS Share">
+                  <div className="mt-3 flex items-end justify-between font-display">
+                    <span className="text-xl font-bold sm:text-3xl">{Math.round(rtdShare * 100)}%</span>
+                    <span className="text-lg font-semibold text-primary-foreground/85 sm:text-xl">{100 - Math.round(rtdShare * 100)}%</span>
                   </div>
-                  <div className="mt-3 flex h-2 overflow-hidden rounded-full">
-                    <div className="bg-primary" style={{ width: `${rtdShare * 100}%` }} /><div className="flex-1 bg-chart-3" />
+                  <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-primary-foreground/30">
+                    <div className="bg-primary-foreground" style={{ width: `${rtdShare * 100}%` }} />
                   </div>
-                  <div className="mt-2 flex justify-between text-xs text-muted-foreground"><span>RTD</span><span>RTS</span></div>
-                </div>
+                  <div className="mt-2 flex justify-between text-xs font-semibold text-primary-foreground/85"><span>RTD</span><span>RTS</span></div>
+                </Kpi>
               </div>
+
+              <section aria-label="Sorotan Otomatis" className="glass-card p-4 sm:p-5">
+                <div className="mb-3 flex items-center gap-2.5">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"><Sparkles className="h-4 w-4" /></span>
+                  <h3 className="min-w-0 font-display text-base font-semibold">Sorotan Otomatis (Auto-Insights)</h3>
+                  <span className="ml-auto hidden whitespace-nowrap text-xs text-muted-foreground sm:inline">Berdasarkan filter aktif</span>
+                </div>
+                <ul className="grid gap-2 lg:grid-cols-2">
+                  {insights.map((x) => (
+                    <li key={x.text} className="flex gap-2.5 rounded-xl bg-surface/70 px-3.5 py-2.5 text-sm leading-relaxed">
+                      <span className={cn("mt-2 h-2 w-2 shrink-0 rounded-full", x.tone === "good" ? "bg-success" : x.tone === "bad" ? "bg-danger" : "bg-chart-3")} />{x.text}
+                    </li>
+                  ))}
+                </ul>
+              </section>
 
               <div className="glass-card p-5 hover:translate-y-0">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -359,7 +436,7 @@ function Dashboard() {
         </main>
       </div>
       {/* SSR always renders this; md:hidden handles desktop */}
-      <nav className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-3xl border border-border bg-card/90 p-1.5 shadow-elevated backdrop-blur-xl md:hidden">
+      <nav className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-3xl border border-border bg-card/95 p-1.5 shadow-elevated backdrop-blur-xl print:hidden! md:hidden">
         {([["Dashboard", LayoutDashboard, view === "exec" && tab === 0, () => { setView("exec"); setTab(0); }],
           ["Brand", PieIcon, view === "exec" && tab === 1, () => { setView("exec"); setTab(1); }],
           ["Pareto", TrendingUp, view === "exec" && tab === 2, () => { setView("exec"); setTab(2); }],
@@ -379,6 +456,16 @@ function SectionTitle({ n, title, sub }: { n: string; title: string; sub: string
     <div className="flex items-end gap-4">
       <span className="font-display text-4xl font-semibold text-primary">{n}</span>
       <div><h2 className="font-display text-xl font-semibold">{title}</h2><p className="text-sm text-muted-foreground">{sub}</p></div>
+    </div>
+  );
+}
+
+function Kpi({ tone, icon: I, label, children }: { tone: string; icon: typeof Target; label: string; children: ReactNode }) {
+  return (
+    <div className={cn("relative overflow-hidden rounded-2xl p-4 text-primary-foreground shadow-elevated sm:p-5", tone)}>
+      <span className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-primary-foreground/15 sm:right-4 sm:top-4 sm:h-12 sm:w-12"><I className="h-4 w-4 sm:h-6 sm:w-6" /></span>
+      <p className="pr-11 text-xs font-semibold uppercase tracking-wide text-primary-foreground/85 sm:pr-14">{label}</p>
+      {children}
     </div>
   );
 }
@@ -457,7 +544,7 @@ function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTar
   };
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger className="flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground glow-primary">
+      <DialogTrigger className="inline-flex h-9 items-center gap-2 rounded-full bg-primary-foreground px-3.5 text-sm font-semibold text-primary transition-colors hover:bg-primary-foreground/90">
         <Settings className="h-4 w-4" />Data & Target
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
@@ -651,8 +738,8 @@ function DetailTable({ yd, month, factor, adj }: { yd: YD[]; month: number; fact
             }
             const [label, idx, kind] = r;
             return (
-              <tr key={label} className={cn("border-t border-border font-bold", kind === "q" ? "bg-warning text-background" : "bg-warning/25 text-warning")}>
-                <td className={cn("sticky left-0 z-10 px-3 py-2", kind === "q" ? "bg-warning" : "bg-card")}>{label}</td>
+              <tr key={label} className={cn("border-t border-border font-bold", kind === "q" ? "bg-highlight text-foreground" : "bg-highlight/35 text-foreground")}>
+                <td className={cn("sticky left-0 z-10 px-3 py-2", kind === "q" ? "bg-highlight" : "bg-card")}>{label}</td>
                 {cells(sum(idx), true)}
               </tr>
             );
