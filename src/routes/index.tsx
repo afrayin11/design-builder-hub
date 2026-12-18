@@ -554,7 +554,7 @@ type Tg = { rtd: number; rts: number }[];
 const SALES_CODE: Record<string, string> = { NANANG: "CCR0002", NOVITA: "SSMP004", "NKA SOS": "SSMP005", BACHTIAR: "SSMP001", EDY: "SSMP002" };
 const SALES_LABEL: Record<string, string> = { NANANG: "NANANG SOS", NOVITA: "NOVITA 8 OKT 24", "NKA SOS": "NKA SOS", BACHTIAR: "BAHTIAR SOS", EDY: "EDY YUNUS TGL2 NOV24" };
 function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTargets, scoped, setScoped, reps, mode, setMode, sheets, setSheets, onSync, syncMsg }: { open: boolean; setOpen: (b: boolean) => void; targetAdj: number; setTargetAdj: (n: number) => void; targets: Tg; setTargets: (t: Tg) => void; scoped: Record<string, Tg>; setScoped: (s: Record<string, Tg>) => void; reps: Rep[]; mode: "link" | "manual"; setMode: (m: "link" | "manual") => void; sheets: string[]; setSheets: (s: string[]) => void; onSync: (i: number, src: string | File) => void; syncMsg: string[] }) {
-  const resetTargets = () => { setTargets(monthly.map((m) => ({ rtd: m.rtdTarget, rts: m.rtsTarget }))); setScoped({}); setScope("ALL"); };
+  const resetTargets = () => { setTargets(monthly.map((m) => ({ rtd: m.rtdTarget, rts: m.rtsTarget }))); setScoped({}); setScope("ALL"); setTargetAdj(100); };
   const slots = ["URL Google Sheets: Data Tahunan (2025 Baseline)", "URL Google Sheets: Data Realisasi Bulan Berjalan 2026", "Target 2026 (RTD / RTS)", "URL Google Sheets: Monitoring Stok & DOI Depo"];
   const [scope, setScope] = useState("ALL");
   const scopeRep = reps.find((r) => r.id === scope);

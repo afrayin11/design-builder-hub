@@ -97,7 +97,6 @@ export const STOCK: StockItem[] = [
 ];
 export const TARGET_DOI = 45;
 
-export const JUTA = 1_000_000;
 export const MONTHS_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 export const YEARS = [2026, 2025];
 
