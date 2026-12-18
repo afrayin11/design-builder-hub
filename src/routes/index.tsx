@@ -19,7 +19,8 @@ import { StockMonitor } from "@/components/StockMonitor";
 import { PACKAGING, type Period, CHANNELS, CLOSED_MONTHS, MONTHS, MONTHS_ID, YEARS, JUTA, CATEGORY_MAP, type PackCat, OUTLETS, REPS, TOTAL_WEIGHT, monthly, type Channel, type Rep } from "@/lib/sosro-data";
 import { loadStock, type StockRow } from "@/lib/stock";
 import { buildInsights } from "@/lib/insights";
-import { fetchDms, parseDms, saveSummary, loadSummary, type DmsRow } from "@/lib/dms";
+import { fetchDms, parseDms, saveSummary, loadSummary, mergeParts, type DmsRow } from "@/lib/dms";
+import { loadTargets } from "@/lib/targets";
 type PackRow = (typeof PACKAGING)[number];
 type Outlet = { name: string; channel?: string | undefined; value: number };
 
@@ -73,20 +74,29 @@ function Dashboard() {
   const partsRef = useRef(dmsParts);
   const [syncMsg, setSyncMsg] = useState<string[]>(["", "", "", ""]);
   const [stock, setStock] = useState<StockRow[] | null>(null);
-  const dms = useMemo(() => (dmsParts[0] || dmsParts[1] ? [...(dmsParts[0] ?? []), ...(dmsParts[1] ?? [])] : null), [dmsParts]);
-  const reps = useMemo<Rep[]>(() => {
-    if (!dms) return REPS;
-    const extra = new Map<string, Rep>();
-    for (const r of dms) if (!REPS.some((x) => x.id === r.sales) && !extra.has(r.sales) && r.sales)
-      extra.set(r.sales, { id: r.sales, name: r.sales.replace(/\b\w+/g, (w) => w[0] + w.slice(1).toLowerCase()), channel: r.ch, badge: r.ch, weight: 1 });
-    return [...REPS, ...extra.values()];
-  }, [dms]);
+  // a month present in the second source is never counted from the first one as well
+  const dms = useMemo(() => mergeParts(dmsParts[0] ?? null, dmsParts[1] ?? null), [dmsParts]);
+  // exactly the 7 salesman groups: every DMS name is normalized into one of them
+  const reps: Rep[] = REPS;
   const loadSheet = async (i: number, src: string | File) => {
     setSyncMsg((s) => s.map((x, j) => (j === i ? "Sinkronisasi..." : x)));
     try {
       if (i === 3) {
         const st = await loadStock(src); setStock(st);
         setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${st.length} SKU stok dimuat` : x))); return;
+      }
+      if (i === 2) {
+        if (typeof src !== "string") return;
+        const { rtd, rts } = await loadTargets(src);
+        setTargets(rtd.total.map((v, m) => ({ rtd: Math.round(v), rts: Math.round(rts.total[m] ?? 0) })));
+        const ids = [...new Set([...Object.keys(rtd.by), ...Object.keys(rts.by)])];
+        setScoped((prev) => {
+          const next = { ...prev };
+          for (const id of ids) next[id] = Array.from({ length: 12 }, (_, m) => ({ rtd: Math.round(rtd.by[id]?.[m] ?? 0), rts: Math.round(rts.by[id]?.[m] ?? 0) }));
+          return next;
+        });
+        const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+        setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ Target dimuat · ${ids.length ? `${ids.length} salesman (${ids.join(", ")})` : "hanya baris total"} · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}` : x))); return;
       }
       const rows = typeof src === "string" ? await fetchDms(src) : await parseDms(src);
       const n = partsRef.current.map((x, j) => (j === i ? rows : x));
@@ -102,7 +112,7 @@ function Dashboard() {
   useEffect(() => {
     try {
       const d = JSON.parse(localStorage.getItem("sosro-settings") || "{}");
-      if (Array.isArray(d.selected)) { const ok = d.selected.filter((s: string) => REPS.some((r) => r.id === s)); if (ok.length) setSelected(ok); }
+      if (d.repsV === 7 && Array.isArray(d.selected)) { const ok = d.selected.filter((s: string) => REPS.some((r) => r.id === s)); if (ok.length) setSelected(ok); }
       if (d.targetAdj) setTargetAdj(d.targetAdj);
       if (d.v === 2) { if (d.year) setYear(d.year); if (d.month != null) setMonth(d.month); if (d.cutoff) setCutoff(d.cutoff); if (d.today) setToday(d.today); }
       if (d.targets?.length === 12) setTargets(d.targets.map((t: { rtd: number; rts: number }) => (t.rtd < 1e6 ? { rtd: t.rtd * JUTA, rts: t.rts * JUTA } : t))); if (d.targetMode) setTargetMode(d.targetMode); if (d.scoped && typeof d.scoped === "object") setScoped(d.scoped);
@@ -117,7 +127,7 @@ function Dashboard() {
     setLoaded(true);
   }, []);
   useEffect(() => {
-    if (loaded) localStorage.setItem("sosro-settings", JSON.stringify({ v: 2, today, selected, targetAdj, year, month, cutoff, targets, targetMode, sheets, scoped }));
+    if (loaded) localStorage.setItem("sosro-settings", JSON.stringify({ v: 2, repsV: 7, today, selected, targetAdj, year, month, cutoff, targets, targetMode, sheets, scoped }));
   }, [loaded, selected, targetAdj, year, month, cutoff, targets, targetMode, today, sheets, scoped]);
 
   const pickChannel = (c: Channel | "All") => { setChannel(c); setSelected(reps.filter((r) => c === "All" || r.channel === c).map((r) => r.id)); };
@@ -539,8 +549,8 @@ function RepPicker({ reps, selected, setSelected }: { reps: Rep[]; selected: str
 }
 
 type Tg = { rtd: number; rts: number }[];
-const SALES_CODE: Record<string, string> = { NANANG: "CCR0002", NOVITA: "SSMP004", "NKA SOS": "SSMP005", BACHTIAR: "SSMP001", EDY: "SSMP002", FITRI: "SSMP003" };
-const SALES_LABEL: Record<string, string> = { NANANG: "NANANG SOS", NOVITA: "NOVITA 8 OKT 24", "NKA SOS": "NKA SOS", BACHTIAR: "BAHTIAR SOS", EDY: "EDY YUNUS TGL2 NOV24", FITRI: "FITRI YANI" };
+const SALES_CODE: Record<string, string> = { NANANG: "CCR0002", NOVITA: "SSMP004", "NKA SOS": "SSMP005", BACHTIAR: "SSMP001", EDY: "SSMP002" };
+const SALES_LABEL: Record<string, string> = { NANANG: "NANANG SOS", NOVITA: "NOVITA 8 OKT 24", "NKA SOS": "NKA SOS", BACHTIAR: "BAHTIAR SOS", EDY: "EDY YUNUS TGL2 NOV24" };
 function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTargets, scoped, setScoped, reps, mode, setMode, sheets, setSheets, onSync, syncMsg }: { open: boolean; setOpen: (b: boolean) => void; targetAdj: number; setTargetAdj: (n: number) => void; targets: Tg; setTargets: (t: Tg) => void; scoped: Record<string, Tg>; setScoped: (s: Record<string, Tg>) => void; reps: Rep[]; mode: "link" | "manual"; setMode: (m: "link" | "manual") => void; sheets: string[]; setSheets: (s: string[]) => void; onSync: (i: number, src: string | File) => void; syncMsg: string[] }) {
   const slots = ["URL Google Sheets: Data Tahunan (2025 Baseline)", "URL Google Sheets: Data Realisasi Bulan Berjalan 2026", "Target 2026 (RTD / RTS)", "URL Google Sheets: Monitoring Stok & DOI Depo"];
   const [scope, setScope] = useState("ALL");
@@ -572,8 +582,11 @@ function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTar
               {(i !== 2 || mode === "link") && (
                 <div className="flex gap-2">
                   <div className="relative flex-1"><Link2 className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input className="pl-8" value={sheets[i] ?? ""} onChange={(e) => setSheets(sheets.map((x, j) => (j === i ? e.target.value : x)))} placeholder="https://docs.google.com/spreadsheets/..." /></div>
-                  {i !== 2 && <button disabled={!sheets[i]} onClick={() => onSync(i, sheets[i]!)} className="rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-40">Sync</button>}
+                  {<button disabled={!sheets[i]} onClick={() => onSync(i, sheets[i]!)} className="rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-40">Sync</button>}
                 </div>
+              )}
+              {i === 2 && mode === "link" && (
+                <p className={cn("text-xs", syncMsg[i]?.startsWith("✗") ? "text-danger" : syncMsg[i]?.startsWith("✓") ? "text-success" : "text-muted-foreground")}>{syncMsg[i] || "Sheet: TARGET SELLOUT 2026 (RTD) dan TARGET SELLOUT 2026 (RTS) · kolom bulan Jan-26 s/d Dec-26 · satu baris per salesman"}</p>
               )}
               {i !== 2 && (
                 <div className="flex flex-wrap items-center gap-2 text-xs">

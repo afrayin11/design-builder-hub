@@ -15,12 +15,25 @@ export const SALES_MASTER: { key: string; name: string; channel: Channel; badge:
   { key: "NKA SOS", name: "NKA SOS", channel: "NKA", badge: "NKA" },
   { key: "BACHTIAR", name: "Bachtiar", channel: "GT", badge: "GT" },
   { key: "EDY", name: "Edy", channel: "GT", badge: "GT" },
-  { key: "FITRI", name: "Fitri Yani", channel: "GT", badge: "GT" },
+  { key: "KANTOR", name: "Kantor", channel: "GT", badge: "KANTOR" },
+  { key: "OTHERS", name: "Others", channel: "GT", badge: "OTHERS" },
 ];
+/** One of the six named salesman groups, or null when the name belongs to none of them. */
+export function namedGroup(raw: string): string | null {
+  const s = String(raw ?? "").toUpperCase().trim();
+  if (s.includes("NANANG")) return "NANANG";
+  if (s.includes("NOVITA")) return "NOVITA";
+  if (s.includes("NKA")) return "NKA SOS";
+  if (s.includes("BACHTIAR") || s.includes("BAHTIAR") || s.includes("TIAR L")) return "BACHTIAR";
+  if (/\bED[YI]\b/.test(s)) return "EDY";
+  if (s.includes("KANTOR") || s.includes("DISTER") || s.includes("EVENT")) return "KANTOR";
+  return null;
+}
+/** Every salesman name falls into exactly one of the 7 groups; unknown names are OTHERS. */
+export const salesGroup = (raw: string) => namedGroup(raw) ?? "OTHERS";
 export function masterOf(raw: string) {
-  const s = raw.toUpperCase().trim();
-  const t = s.replace(/^BAHTIAR/, "BACHTIAR");
-  return SALES_MASTER.find((m) => t === m.key || t.startsWith(m.key + " ") || t.includes(m.key));
+  const k = salesGroup(raw);
+  return SALES_MASTER.find((m) => m.key === k)!;
 }
 export function classifyChannel(raw: string): Channel {
   const s = raw.toUpperCase();
@@ -30,7 +43,7 @@ export function classifyChannel(raw: string): Channel {
   return "GT";
 }
 /** Normalized salesman id used for filtering */
-export const salesId = (raw: string) => masterOf(raw)?.key ?? raw.toUpperCase().trim();
+export const salesId = (raw: string) => salesGroup(raw);
 
 const num = (v: unknown) => {
   if (v == null) return 0;
@@ -38,28 +51,37 @@ const num = (v: unknown) => {
   if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); else s = s.replace(/,/g, "");
   return Number(s) || 0;
 };
-function parseDate(v: string): { y: number; m: number; d: number } | null {
-  const p = String(v || "").trim().split(/[/\-. ]/).map(Number);
+/** TANGGAL is M/D/YYYY; also reads ISO dates, Excel serial dates and, when BULAN says so, D/M/YYYY. */
+function parseDate(v: string, bulan = 0): { y: number; m: number; d: number } | null {
+  const raw = String(v || "").trim();
+  if (/^\d+([.,]\d+)?$/.test(raw)) {
+    const n = Math.floor(Number(raw.replace(",", ".")));
+    if (n <= 30000) return null;
+    const dt = new Date(Date.UTC(1899, 11, 30) + n * 86400000); // Excel serial date
+    return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
+  }
+  const p = raw.split(/[T ]/)[0]!.split(/[/\-.]/).map(Number);
   if (p.length < 3 || p.some(isNaN)) return null;
   if (p[0]! > 1000) return { y: p[0]!, m: p[1]!, d: p[2]! }; // ISO
   let [a, b, y] = p as [number, number, number];
   if (y < 100) y += 2000;
-  // Default DD/MM/YYYY; switch to M/D/YYYY if second part > 12
-  return b > 12 ? { y, m: a, d: b } : { y, m: b, d: a };
+  const dayFirst = a > 12 || (bulan >= 1 && bulan <= 12 && a !== bulan && b === bulan);
+  return dayFirst ? { y, m: b, d: a } : { y, m: a, d: b };
 }
 
 const RTS_KEYS = ["GUNUNG SLAMAT", "BOTOL BIRU", "BOTOL HIJAU", "POCI", "CELUP"];
 
 function mapRow(r: Record<string, string>): DmsRow | null {
   const g = (k: string) => r[k] ?? "";
-  let dt = parseDate(g("TANGGAL"));
-  if (!dt) {
-    const tb = g("TAHUN-BULAN").match(/(\d{4})\D*(\d{1,2})/);
-    if (tb) dt = { y: +tb[1]!, m: +tb[2]!, d: 1 };
-  }
+  // packaging / empties (crates, empty bottles) are not sales
+  if (/KEMASAN/i.test(g("PRODUCTGROUP2")) || /KEMASAN/i.test(g("BRAND"))) return null;
   const bulan = num(g("BULAN"));
-  if (!dt && !bulan) return null;
-  const m = bulan >= 1 && bulan <= 12 ? bulan : dt!.m;
+  const dt = parseDate(g("TANGGAL"), bulan);
+  // year comes from TAHUN-BULAN first, month from BULAN first; TANGGAL only fills what they lack
+  const tb = g("TAHUN-BULAN").match(/(\d{4})\D*(\d{1,2})?/);
+  const y = tb ? +tb[1]! : dt?.y;
+  const m = bulan >= 1 && bulan <= 12 ? bulan : tb?.[2] && +tb[2] >= 1 && +tb[2] <= 12 ? +tb[2] : dt?.m;
+  if (!y || !m) return null;
   const brand = g("BRAND") || g("PRODUCTGROUP3");
   const cls = `${g("BRAND")} ${g("PRODUCTGROUP3")} ${g("NAMAPRODUK")} ${g("PACKAGING")}`;
   // Revenue basis = raw DPP summed directly (no division); fallback NETAMOUNT
@@ -73,8 +95,8 @@ function mapRow(r: Record<string, string>): DmsRow | null {
   const up = cls.toUpperCase();
   const rts = RTS_KEYS.some((k) => up.includes(k));
   return {
-    y: dt?.y ?? new Date().getFullYear(), m, d: dt?.d ?? 1,
-    ch: master?.channel ?? classifyChannel(g("CHANNEL")),
+    y, m, d: dt?.d ?? 1,
+    ch: master.channel,
     sales: salesId(sales), cust: g("NAMACUSTOMER") || g("KODECUSTOMER"), sku: g("NAMAPRODUK") || g("KODEPRODUK"),
     brand, cat: rts ? "RTS" : classifyBrand(cls), rts, amt, ctn: num(g("QTYSOLDCRT")) || num(g("QTYSOLD")),
     code: g("KODEPRODUK").trim(), sale: !isReturn && amt > 0 && (!tipe || tipe.includes("sales")),
@@ -109,6 +131,19 @@ export async function fetchDms(url: string): Promise<DmsRow[]> {
   return parseDms(text);
 }
 
+/**
+ * Join the two sales sources without counting a month twice: when the second
+ * source (current-year realisation) has a year-month, that month is taken from it alone.
+ */
+export function mergeParts(a: DmsRow[] | null, b: DmsRow[] | null): DmsRow[] | null {
+  if (!a || !b) return a ?? b;
+  const ym = new Set<number>();
+  for (const r of b) ym.add(r.y * 100 + r.m);
+  const out = a.filter((r) => !ym.has(r.y * 100 + r.m));
+  for (const r of b) out.push(r);
+  return out;
+}
+
 const SUMMARY_KEY = "sosro_aggregated_sales";
 type Summary = { v: 1; byMonth: Record<string, Record<string, { rtd: number; rts: number; salesmen: Record<string, { rtd: number; rts: number }> }>>; rows: (string | number | null)[][]; cust: (string | number)[][] };
 
@@ -138,8 +173,8 @@ export function loadSummary(): DmsRow[] | null {
     if (!s?.rows) return null;
     const base = { sku: "", brand: "", code: "", sale: false };
     return [
-      ...s.rows.map(([y, m, d, sales, ch, cat, rts, amt, ctn]) => ({ ...base, y: +y!, m: +m!, d: +d!, sales: String(sales), ch: ch as Channel, cat: (cat as PackCat) || null, rts: !!rts, amt: +amt!, ctn: +ctn!, cust: "", only: "v" as const })),
-      ...s.cust.map(([y, m, sales, ch, cust, amt]) => ({ ...base, y: +y!, m: +m!, d: 1, sales: String(sales), ch: ch as Channel, cat: null, rts: false, amt: +amt!, ctn: 0, cust: String(cust), only: "c" as const })),
+      ...s.rows.map(([y, m, d, sales, , cat, rts, amt, ctn]) => ({ ...base, y: +y!, m: +m!, d: +d!, sales: salesId(String(sales)), ch: masterOf(String(sales)).channel, cat: (cat as PackCat) || null, rts: !!rts, amt: +amt!, ctn: +ctn!, cust: "", only: "v" as const })),
+      ...s.cust.map(([y, m, sales, , cust, amt]) => ({ ...base, y: +y!, m: +m!, d: 1, sales: salesId(String(sales)), ch: masterOf(String(sales)).channel, cat: null, rts: false, amt: +amt!, ctn: 0, cust: String(cust), only: "c" as const })),
     ];
   } catch { return null; }
 }

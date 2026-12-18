@@ -3,14 +3,15 @@ export const CHANNELS: Channel[] = ["NKA", "MT", "GT", "Horeca"];
 
 export interface Rep { id: string; name: string; channel: Channel; badge: string; weight: number }
 
-// Salesman master hierarchy (id = normalized DMS NAMASALESMAN key)
+// Salesman master: exactly 7 groups (id = normalized DMS NAMASALESMAN group)
 export const REPS: Rep[] = [
   { id: "NANANG", name: "Nanang", channel: "Horeca", badge: "HORECA", weight: 1.1 },
   { id: "NOVITA", name: "Novita", channel: "MT", badge: "MOT", weight: 0.9 },
   { id: "NKA SOS", name: "NKA SOS", channel: "NKA", badge: "NKA", weight: 1.6 },
   { id: "BACHTIAR", name: "Bachtiar", channel: "GT", badge: "GT", weight: 1.2 },
   { id: "EDY", name: "Edy", channel: "GT", badge: "GT", weight: 1.0 },
-  { id: "FITRI", name: "Fitri Yani", channel: "GT", badge: "GT", weight: 0.8 },
+  { id: "KANTOR", name: "Kantor", channel: "GT", badge: "KANTOR", weight: 0.3 },
+  { id: "OTHERS", name: "Others", channel: "GT", badge: "OTHERS", weight: 0.5 },
 ];
 export const TOTAL_WEIGHT = REPS.reduce((a, r) => a + r.weight, 0);
 
