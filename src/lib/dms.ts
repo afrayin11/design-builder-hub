@@ -77,9 +77,11 @@ function parseDate(v: string, bulan = 0): { y: number; m: number; d: number } | 
 
 const num = dmsNum;
 const RTS_KEYS = ["GUNUNG SLAMAT", "BOTOL BIRU", "BOTOL HIJAU", "POCI", "CELUP"];
-// Headers are normalized before mapping; use the first populated column, including a valid zero.
+// KARTONUTUH is authoritative when its header exists (even for an empty or zero cell).
+// Legacy files without it retain the normalized fallback order and decimal volumes.
 const VOLUME_KEYS = ["QTYSOLDCRT", "QTYSOLD", "QTYCTN", "CTN", "KRAT", "VOLUME"];
 function cartonVolume(r: Record<string, string>): number {
+  if (Object.prototype.hasOwnProperty.call(r, "KARTONUTUH")) return Math.trunc(parseNum(r["KARTONUTUH"]));
   for (const key of VOLUME_KEYS) {
     const raw = r[key];
     if (raw != null && raw.trim() !== "") return parseNum(raw);
