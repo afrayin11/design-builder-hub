@@ -81,7 +81,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, has
     <div className="space-y-6">
       {inputs.error && <p role="alert" className="text-sm text-danger">{inputs.error}</p>}
       {inputs.pending && <p role="status" className="text-xs text-muted-foreground">Menyimpan perubahan stok…</p>}
-      {!inputs.canEdit && <p className="text-xs text-muted-foreground">Harga dan BDP hanya dapat diubah admin.</p>}
+      {!inputs.canEdit && <p className="text-xs text-muted-foreground">Harga dan BDP hanya dapat diubah System Admin atau Sales Manager.</p>}
       <p className="text-sm text-muted-foreground">Posisi stok per <span className="font-semibold text-foreground">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `file stok DMS (${stock.length} SKU)` : "data contoh"} · AVG {hasSales ? "dari transaksi DMS" : "contoh"}{nonSaleCount > 0 && ` · ${nonSaleCount} item non-jual (nilai 0) tidak masuk DOI`}</p>
 
       <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">

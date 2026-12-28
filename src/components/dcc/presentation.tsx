@@ -227,11 +227,11 @@ export function Scaled({ children }: { children: ReactNode }) {
 }
 
 export interface PrepInfo { period: string; filters: string[]; sources: string[] }
-export function PrepDialog({ open, onOpenChange, role, info, onStart }: { open: boolean; onOpenChange: (b: boolean) => void; role: Role; info: PrepInfo; onStart: (c: { title: string; slides: SlideId[]; anim: boolean }) => void }) {
+export function PrepDialog({ open, onOpenChange, role, info, onStart, preferredMotion }: { open: boolean; onOpenChange: (b: boolean) => void; role: Role; info: PrepInfo; onStart: (c: { title: string; slides: SlideId[]; anim: boolean }) => void; preferredMotion: boolean }) {
   const [title, setTitle] = useState("SOSRO DCC · Business Review");
   const [picked, setPicked] = useState<SlideId[]>(ROLE_SLIDES[role]);
   const [anim, setAnim] = useState(true);
-  useEffect(() => { if (open) { setPicked(ROLE_SLIDES[role]); setAnim(!matchMedia("(prefers-reduced-motion: reduce)").matches); } }, [open, role]);
+  useEffect(() => { if (open) { setPicked(ROLE_SLIDES[role]); setAnim(preferredMotion && !matchMedia("(prefers-reduced-motion: reduce)").matches); } }, [open, role, preferredMotion]);
   const head = "text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -341,7 +341,7 @@ export function Presentation({ snap, onExit, onRebuild }: { snap: Snapshot; onEx
   const stage = (interactive: boolean) => (
     <div className="relative h-full w-full">
       <Scaled><Slide key={idx} s={snap} idx={idx} step={step} zoom={zoom} onZoom={interactive ? setZoom : undefined} /></Scaled>
-      {black && <div className="absolute inset-0 z-10 grid place-items-center bg-black text-xs uppercase tracking-[0.2em] text-white/30">{con ? "Layar hitam aktif · tekan B" : ""}</div>}
+      {black && <div className="absolute inset-0 z-10 grid place-items-center bg-screen-off text-xs uppercase tracking-[0.2em] text-primary-foreground/30">{con ? "Layar hitam aktif · tekan B" : ""}</div>}
     </div>
   );
   return (
@@ -417,7 +417,7 @@ export function AudienceView() {
       <div className="relative min-h-0 flex-1">
         {snap ? <Scaled><Slide key={st.idx} s={snap} idx={Math.min(st.idx, snap.slides.length - 1)} step={st.step} zoom={st.zoom} /></Scaled>
           : ready && <div className="grid h-full place-items-center px-6 text-center"><div><p className="font-display text-2xl font-semibold">Belum ada presentasi aktif</p><p className="mt-2 text-sm text-primary-foreground/70">Mulai Mode Presentasi dari dasbor, lalu buka layar audiens dari bilah kontrol.</p></div></div>}
-        {st.black && <div className="absolute inset-0 bg-black" />}
+        {st.black && <div className="absolute inset-0 bg-screen-off" />}
       </div>
       {snap && !fs && <p className="py-1.5 text-center text-xs text-primary-foreground/60">Layar audiens · tekan F untuk layar penuh</p>}
     </div>

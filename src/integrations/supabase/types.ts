@@ -14,8 +14,55 @@ export type Database = {
   }
   public: {
     Tables: {
+      dcc_admin_claim: {
+        Row: {
+          claimed_at: string
+          id: boolean
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          claimed_at?: string
+          id?: boolean
+          user_id: string
+        }
+        Update: {
+          claimed_at?: string
+          id?: boolean
+          user_id?: string
+        }
+        Relationships: []
+      }
+      dcc_import_chunks: {
+        Row: {
+          chunk_no: number
+          import_id: string
+          rows: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          chunk_no: number
+          import_id: string
+          rows: NonNullable<Json>
+        }
+        Update: {
+          chunk_no?: number
+          import_id?: string
+          rows?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "dcc_import_chunks_import_id_fkey"
+            columns: ["import_id"]
+            isOneToOne: false
+            referencedRelation: "dcc_sync_logs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       dcc_sources: {
         Row: {
+          import_id: string | null
           path: string
           record_count: number
           slot: number
@@ -26,6 +73,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          import_id?: string | null
           path: string
           record_count: number
           slot: number
@@ -35,6 +83,7 @@ export type Database = {
           synced_by?: string
         }
         Update: {
+          import_id?: string | null
           path?: string
           record_count?: number
           slot?: number
@@ -43,7 +92,15 @@ export type Database = {
           synced_at?: string
           synced_by?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "dcc_sources_import_id_fkey"
+            columns: ["import_id"]
+            isOneToOne: false
+            referencedRelation: "dcc_sync_logs"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       dcc_stock_inputs: {
         Row: {
@@ -64,34 +121,170 @@ export type Database = {
         }
         Relationships: []
       }
+      dcc_sync_logs: {
+        Row: {
+          actor_email: string
+          actor_id: string
+          expected_import: string | null
+          fingerprint: string | null
+          finished_at: string | null
+          id: string
+          message: string
+          record_count: number
+          result: string
+          slot: number
+          source_name: string
+          source_url: string
+          started_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor_email: string
+          actor_id?: string
+          expected_import?: string | null
+          fingerprint?: string | null
+          finished_at?: string | null
+          id?: string
+          message?: string
+          record_count?: number
+          result?: string
+          slot: number
+          source_name: string
+          source_url?: string
+          started_at?: string
+        }
+        Update: {
+          actor_email?: string
+          actor_id?: string
+          expected_import?: string | null
+          fingerprint?: string | null
+          finished_at?: string | null
+          id?: string
+          message?: string
+          record_count?: number
+          result?: string
+          slot?: number
+          source_name?: string
+          source_url?: string
+          started_at?: string
+        }
+        Relationships: []
+      }
+      dcc_target_approvals: {
+        Row: {
+          actor_email: string
+          actor_id: string
+          approved_at: string
+          id: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          actor_email: string
+          actor_id?: string
+          approved_at?: string
+          id?: string
+          version: number
+        }
+        Update: {
+          actor_email?: string
+          actor_id?: string
+          approved_at?: string
+          id?: string
+          version?: number
+        }
+        Relationships: []
+      }
+      dcc_target_history: {
+        Row: {
+          actor_email: string
+          actor_id: string
+          changed_at: string
+          id: string
+          new_value: NonNullable<Json>
+          previous_value: Json | null
+          reason: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          actor_email: string
+          actor_id?: string
+          changed_at?: string
+          id?: string
+          new_value: NonNullable<Json>
+          previous_value?: Json | null
+          reason: string
+          version: number
+        }
+        Update: {
+          actor_email?: string
+          actor_id?: string
+          changed_at?: string
+          id?: string
+          new_value?: NonNullable<Json>
+          previous_value?: Json | null
+          reason?: string
+          version?: number
+        }
+        Relationships: []
+      }
       dcc_targets: {
         Row: {
           adjustment: number
+          approved_at: string | null
+          approved_by: string | null
           id: boolean
           mode: string
           scoped: NonNullable<Json>
           source_url: string
           targets: NonNullable<Json>
           updated_at: string
+          version: number
         }
         ComputedFields: never
         Insert: {
           adjustment?: number
+          approved_at?: string | null
+          approved_by?: string | null
           id?: boolean
           mode?: string
           scoped?: NonNullable<Json>
           source_url?: string
           targets: NonNullable<Json>
           updated_at?: string
+          version?: number
         }
         Update: {
           adjustment?: number
+          approved_at?: string | null
+          approved_by?: string | null
           id?: boolean
           mode?: string
           scoped?: NonNullable<Json>
           source_url?: string
           targets?: NonNullable<Json>
           updated_at?: string
+          version?: number
+        }
+        Relationships: []
+      }
+      profiles: {
+        Row: {
+          display_name: string
+          presentation_motion: boolean
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          display_name?: string
+          presentation_motion?: boolean
+          user_id: string
+        }
+        Update: {
+          display_name?: string
+          presentation_motion?: boolean
+          user_id?: string
         }
         Relationships: []
       }
@@ -119,12 +312,43 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      can_edit_dcc: { Args: Record<PropertyKey, never>; Returns: boolean }
+      dcc_approve_targets: { Args: { _version: number }; Returns: undefined }
+      dcc_begin_sync: {
+        Args: { _expected: string; _name: string; _slot: number; _url: string }
+        Returns: string
+      }
       dcc_bootstrap: { Args: Record<PropertyKey, never>; Returns: undefined }
+      dcc_fail_sync: {
+        Args: { _id: string; _message: string }
+        Returns: undefined
+      }
+      dcc_finish_sync: {
+        Args: { _count: number; _id: string }
+        Returns: string
+      }
+      dcc_save_stock_input: {
+        Args: { _code: string; _field: string; _value: number }
+        Returns: undefined
+      }
+      dcc_save_targets: {
+        Args: {
+          _expected: number
+          _payload: Json
+          _reason: string
+          _sync?: string
+        }
+        Returns: number
+      }
       dcc_set_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
           _user_id: string
         }
+        Returns: undefined
+      }
+      dcc_stage_chunk: {
+        Args: { _id: string; _no: number; _rows: Json }
         Returns: undefined
       }
       dcc_team: {
@@ -143,6 +367,7 @@ export type Database = {
         Returns: boolean
       }
       is_dcc_member: { Args: Record<PropertyKey, never>; Returns: boolean }
+      jsonb_object_length: { Args: { j: Json }; Returns: number }
     }
     Enums: {
       app_role: "admin" | "spv" | "asm" | "sm"

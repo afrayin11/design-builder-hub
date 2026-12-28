@@ -1,11 +1,15 @@
+import { permissions } from "@/lib/permissions";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { saveTeamTargets } from "@/lib/team.functions";
+import { saveTeamTargets, approveTeamTargets } from "@/lib/team.functions";
 import { teamStateOptions } from "@/lib/team.queries";
-import { readSource, publishSource } from "@/lib/team-storage";
+import { readSource, publishSource, beginSync, failSync } from "@/lib/team-storage";
 import { targetPayload } from "@/lib/team-schema";
+import { ConfirmChange, type ChangeRequest } from "@/components/dcc/ConfirmChange";
+import { AuditHistory } from "@/components/dcc/AuditHistory";
+import { ProfileSettings, useProfile } from "@/components/dcc/ProfileSettings";
 import { TeamSettings } from "@/components/dcc/TeamSettings";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -94,10 +98,14 @@ type Meta = { at: string; count: number } | null;
 export function Dashboard() {
   const navigate = useNavigate(), cache = useQueryClient();
   const { data: team } = useSuspenseQuery(teamStateOptions());
-  const role: Role = team.role ?? "sm", canEdit = team.admin;
-  const saveTg = useServerFn(saveTeamTargets);
+  const profile = useProfile(team.user.id);
+  const role: Role = team.role ?? "sm", canEdit = permissions(team.role,team.admin).writeData;
+  const saveTg = useServerFn(saveTeamTargets), approveTg = useServerFn(approveTeamTargets);
+  const approval = useMutation({ mutationFn: approveTg, onSuccess: () => { void cache.invalidateQueries({ queryKey: ["dcc-team-state"] }); } });
   const targetSave = useMutation({ mutationFn: saveTg, onSuccess: () => { void cache.invalidateQueries({ queryKey: ["dcc-team-state"] }); } });
   const [targetDirty, setTargetDirty] = useState(false);
+  const [targetVersion, setTargetVersion] = useState(team.targets?.version ?? 0);
+  const [confirmation, setConfirmation] = useState<ChangeRequest | null>(null);
   const [dataError, setDataError] = useState("");
   const [reload, setReload] = useState(0);
   const [legacy, setLegacy] = useState(false);
@@ -134,13 +142,15 @@ export function Dashboard() {
   // exactly the 7 salesman groups: every DMS name is normalized into one of them
   const reps: Rep[] = REPS;
   const mark = (i: number, count: number) => setMeta((m) => m.map((x, j) => (j === i ? { at: new Date().toISOString(), count } : x)));
-  const loadSheet = async (i: number, src: string | File) => {
+  const runSync = async (i: number, src: string | File, reason: string, expected: string | null, expectedTarget: number) => {
     if (!canEdit) return;
     setSyncMsg((s) => s.map((x, j) => (j === i ? "Sinkronisasi..." : x)));
+    let operation: string | null = null;
     try {
+      operation = await beginSync(i, typeof src === "string" ? src : "", typeof src === "string" ? "Google Sheets" : src.name, expected);
       if (i === 3) {
         const st = await loadStock(src);
-        await publishSource(3, st, typeof src === "string" ? src : "", typeof src === "string" ? "Google Sheets" : src.name);
+        await publishSource(operation, st);
         setStock(st); mark(i, st.length);
         setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${st.length} SKU stok disimpan untuk tim` : x)));
       } else if (i === 2) {
@@ -150,21 +160,33 @@ export function Dashboard() {
         const ids = [...new Set([...Object.keys(rtd.by), ...Object.keys(rts.by)])];
         const next: Record<string, Tg> = {};
         for (const id of ids) next[id] = Array.from({ length: 12 }, (_, m) => ({ rtd: Math.round(rtd.by[id]?.[m] ?? 0), rts: Math.round(rts.by[id]?.[m] ?? 0) }));
-        await targetSave.mutateAsync({ data: { targets: tg, scoped: next, adjustment: targetAdj, source_url: src, mode: "link" } });
+        const saved = await targetSave.mutateAsync({ data: { targets: tg, scoped: next, adjustment: targetAdj, source_url: src, mode: "link", expected: expectedTarget, reason, sync_id: operation } });
+        setTargetVersion(saved.version);
         setTargets(tg); setScoped(next); setTargetDirty(false); mark(i, ids.length);
         const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
         setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${ids.length} salesman & Total Depo target 2026 dimuat · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}` : x)));
       } else if (i === 0 || i === 1) {
         const rows = typeof src === "string" ? await fetchDms(src) : await parseDms(src);
-        await publishSource(i, rows, typeof src === "string" ? src : "", typeof src === "string" ? "Google Sheets" : src.name);
+        await publishSource(operation, rows);
         const n = partsRef.current.map((x, j) => (j === i ? rows : x));
         partsRef.current = n; setDmsParts(n); mark(i, rows.length);
         setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${rows.length.toLocaleString("id-ID")} baris disimpan untuk tim` : x)));
       }
       await cache.invalidateQueries({ queryKey: ["dcc-team-state"] });
     } catch (e) {
+      if (operation) await failSync(operation, (e as Error).message).catch(() => {});
       setSyncMsg((s) => s.map((x, j) => (j === i ? `✗ ${(e as Error).message}` : x)));
     }
+    void cache.invalidateQueries({ queryKey: ["dcc-audit"] });
+  };
+  const loadSheet = (i: number, src: string | File) => {
+    if (!canEdit) return;
+    const expected = team.sources.find((s) => s.slot === i)?.import_id ?? null;
+    const expectedTarget = targetVersion;
+    setConfirmation({ title: i === 2 ? "Sync target" : "Sync data", needsReason: i === 2,
+      description: `${SOURCE_NAMES[i]} · ${typeof src === "string" ? src : src.name}. Hasil valid akan menggantikan sumber resmi untuk seluruh tim.`,
+      run: (reason) => runSync(i, src, reason, expected, expectedTarget),
+    });
   };
 
   // Filters are temporary UI state. Old per-browser business data is never loaded as the team's current data.
@@ -184,7 +206,7 @@ export function Dashboard() {
   useEffect(() => {
     if (!team.role) { setLoaded(true); return; }
     const abort = new AbortController();
-    setDataError(""); setLoaded(false);
+    setDataError("");
     void (async () => {
       try {
         const parts: (DmsRow[] | null)[] = [null, null], urls = ["", "", "", ""];
@@ -200,7 +222,7 @@ export function Dashboard() {
         partsRef.current = parts; setDmsParts(parts); setStock(st);
         if (team.targets && !targetDirty) {
           const t = targetPayload.parse(team.targets);
-          setTargets(t.targets); setScoped(t.scoped); setTargetAdj(t.adjustment); setTargetMode(t.mode);
+          setTargets(t.targets); setScoped(t.scoped); setTargetAdj(t.adjustment); setTargetMode(t.mode); setTargetVersion(team.targets.version);
           urls[2] = t.source_url; times[2] = { at: team.targets.updated_at, count: Object.keys(t.scoped).length };
         }
         setSheets(urls); setMeta(times);
@@ -210,26 +232,33 @@ export function Dashboard() {
     return () => abort.abort();
   }, [team, reload]);
 
-  const saveManual = async () => {
-    try {
-      await targetSave.mutateAsync({ data: { targets, scoped, adjustment: targetAdj, source_url: sheets[2] ?? "", mode: targetMode } });
-      setTargetDirty(false);
-    } catch { /* targetSave shows the error */ }
+  const saveManual = () => {
+    if (!canEdit) return;
+    const draft = { targets, scoped, adjustment: targetAdj, source_url: sheets[2] ?? "", mode: targetMode, expected: targetVersion };
+    setConfirmation({ title: "perubahan target", needsReason: true, description: `Simpan target resmi versi ${targetVersion + 1} untuk seluruh tim. Nilai sebelumnya tetap tersedia dalam riwayat.`, run: async (reason) => {
+      try {
+        const saved = await targetSave.mutateAsync({ data: { ...draft, reason, sync_id: null } });
+        setTargetVersion(saved.version); setTargetDirty(false); void cache.invalidateQueries({ queryKey: ["dcc-audit"] });
+      } catch { /* mutation shows error; no data overwritten */ }
+    } });
   };
-  // An explicit one-time transfer, never an automatic overwrite of shared data. Existing browser data is left intact.
-  const importLegacy = async () => {
+  // Old browser data is never discarded or automatically copied over official team data.
+  const importLegacy = () => {
     if (!canEdit || team.sources.length || team.targets) return;
-    setImportMsg("Memindahkan data lama…");
-    try {
-      const old = JSON.parse(localStorage.getItem("sosro-settings") || "{}");
-      const saved = loadSummary();
-      if (saved?.length) await publishSource(0, saved, "", "Ringkasan lama dari peramban (tanpa rincian SKU)");
-      if (old.targets?.length === 12) {
-        await targetSave.mutateAsync({ data: targetPayload.parse({ targets: old.targets, scoped: old.scoped ?? {}, adjustment: old.targetAdj || 100, source_url: old.sheets?.[2] ?? "", mode: old.targetMode || "manual" }) });
-      }
-      setImportMsg("✓ Data lama dipindahkan. Sync ulang penjualan untuk rincian SKU dan AVG/Hari stok.");
-      await cache.invalidateQueries({ queryKey: ["dcc-team-state"] });
-    } catch { setImportMsg("Data lama belum bisa dipindahkan. File lama masih aman di peramban ini."); }
+    setConfirmation({ title: "pemindahan data lama", needsReason: true, description: "Pindahkan ringkasan penjualan dan target lama ke data tim yang masih kosong. Sumber asli di peramban tidak dihapus.", run: async (reason) => {
+      let op: string | null = null;
+      try {
+        const old = JSON.parse(localStorage.getItem("sosro-settings") || "{}");
+        const saved = loadSummary();
+        if (saved?.length) { op = await beginSync(0, "", "Ringkasan lama (tanpa rincian SKU)", null); await publishSource(op, saved); }
+        if (old.targets?.length === 12) {
+          const t = targetPayload.parse({ targets: old.targets, scoped: old.scoped ?? {}, adjustment: old.targetAdj || 100, source_url: old.sheets?.[2] ?? "", mode: old.targetMode || "manual" });
+          await targetSave.mutateAsync({ data: { ...t, expected: 0, reason, sync_id: null } });
+        }
+        setImportMsg("✓ Data lama dipindahkan. Sync ulang penjualan untuk rincian SKU dan AVG/Hari stok.");
+        await cache.invalidateQueries({ queryKey: ["dcc-team-state"] });
+      } catch (e) { if (op) await failSync(op, (e as Error).message).catch(() => {}); setImportMsg("Pemindahan belum lengkap. Data lama masih aman di peramban ini."); }
+    } });
   };
 
   const pickChannel = (c: Channel | "All") => { setChannel(c); setSelected(reps.filter((r) => c === "All" || r.channel === c).map((r) => r.id)); };
@@ -280,31 +309,34 @@ export function Dashboard() {
     return { M, S, pack: cats.map((c) => P[c]), outlets, ytdTotal, last };
   }, [dms, selected, channel, year, month, cutDay]);
 
+  const officialTargets = useMemo(() => team.targets ? targetPayload.parse(team.targets).targets : DEFAULT_TARGETS(), [team.targets]);
+  const officialScoped = useMemo(() => team.targets ? targetPayload.parse(team.targets).scoped : {}, [team.targets]);
+  const officialAdjustment = team.targets?.adjustment ?? 100;
   const factor = useMemo(() => {
     if (agg) return 1;
     const w = REPS.filter((r) => selected.includes(r.id) && (channel === "All" || r.channel === channel)).reduce((a, r) => a + r.weight, 0);
     return w / TOTAL_WEIGHT;
   }, [selected, channel, agg]);
 
-  // Scoped targets: ALL when every rep selected, else sum per-salesman targets (fallback: weight share of ALL)
+  // Scoped officialTargets: ALL when every rep selected, else sum per-salesman officialTargets (fallback: weight share of ALL)
   const { effTargets, missingTarget } = useMemo(() => {
     const act = reps.filter((r) => selected.includes(r.id) && (channel === "All" || r.channel === channel));
-    if (channel === "All" && act.length === reps.length) return { effTargets: targets, missingTarget: [] as string[] };
+    if (channel === "All" && act.length === reps.length) return { effTargets: officialTargets, missingTarget: [] as string[] };
     const missing: string[] = [];
-    const sum = targets.map(() => ({ rtd: 0, rts: 0 }));
+    const sum = officialTargets.map(() => ({ rtd: 0, rts: 0 }));
     for (const r of act) {
-      const own = scoped[r.id];
+      const own = officialScoped[r.id];
       const has = own && own.some((t) => t.rtd || t.rts);
       if (!has) missing.push(r.name);
       const w = (REPS.find((x) => x.id === r.id)?.weight ?? 0) / TOTAL_WEIGHT;
-      targets.forEach((t, i) => { const o = has ? own![i]! : { rtd: t.rtd * w, rts: t.rts * w }; sum[i]!.rtd += o.rtd; sum[i]!.rts += o.rts; });
+      officialTargets.forEach((t, i) => { const o = has ? own![i]! : { rtd: t.rtd * w, rts: t.rts * w }; sum[i]!.rtd += o.rtd; sum[i]!.rts += o.rts; });
     }
     const k = factor || 1; // later multiplied by factor in example mode
     return { effTargets: sum.map((t) => ({ rtd: t.rtd / k, rts: t.rts / k })), missingTarget: missing };
-  }, [reps, selected, channel, targets, scoped, factor]);
+  }, [reps, selected, channel, officialTargets, officialScoped, factor]);
 
   const yd = useMemo(() => buildYd(agg?.M, effTargets, year, month, frac), [year, month, frac, effTargets, agg]);
-  const adj = targetAdj / 100;
+  const adj = officialAdjustment / 100;
 
   const rows = useMemo(() => monthly.map((m, i) => {
     const d = yd[i]!;
@@ -316,16 +348,16 @@ export function Dashboard() {
 
   // Per-salesman series with the same rules as the depot: own target if filled, else the baseline share
   const repRows = useMemo<RepRow[]>(() => reps.filter((r) => selected.includes(r.id) && (channel === "All" || r.channel === channel)).map((r) => {
-    const w = r.weight / TOTAL_WEIGHT, own = scoped[r.id], has = !!own && own.some((t) => t.rtd || t.rts);
+    const w = r.weight / TOTAL_WEIGHT, own = officialScoped[r.id], has = !!own && own.some((t) => t.rtd || t.rts);
     const k = agg ? 1 : w; // example data: the depot series times the salesman's share
-    const tg = targets.map((t, i) => { const o = has ? own![i]! : { rtd: t.rtd * w, rts: t.rts * w }; return { rtd: o.rtd / k, rts: o.rts / k }; });
+    const tg = officialTargets.map((t, i) => { const o = has ? own![i]! : { rtd: t.rtd * w, rts: t.rts * w }; return { rtd: o.rtd / k, rts: o.rts / k }; });
     const y = buildYd(agg ? agg.S[r.id] ?? zeroMA() : undefined, tg, year, month, frac);
     const s = sumSpan(y, month, span, cat), pick = (a: number, b: number) => (cat === "rtd" ? a : cat === "rts" ? b : a + b);
     return {
       id: r.id, name: r.name, badge: r.badge, channel: r.channel, real: s.real * k, target: s.target * k * adj, ly: s.ly * k,
       months: y.slice(0, month + 1).map((d, i) => ({ month: MONTHS[i]!, target: pick(d.rtdT, d.rtsT) * k * adj, real: pick(d.rtdR, d.rtsR) * k })),
     };
-  }), [reps, selected, channel, scoped, targets, agg, year, month, frac, span, cat, adj]);
+  }), [reps, selected, channel, officialScoped, officialTargets, agg, year, month, frac, span, cat, adj]);
   const channelRows = useMemo<ChannelRow[]>(() => CHANNELS.map((c) => { const l = repRows.filter((r) => r.channel === c); return { name: c, real: l.reduce((a, r) => a + r.real, 0), target: l.reduce((a, r) => a + r.target, 0), n: l.length }; }).filter((c) => c.n), [repRows]);
 
   const tot = sumSpan(yd, month, span, cat), all = sumSpan(yd, month, span, "all");
@@ -491,7 +523,7 @@ export function Dashboard() {
   const exportName = (s: string) => `sosro-dcc-${s}-${year}-${String(month + 1).padStart(2, "0")}.csv`;
 
   if (!team.role) return <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-md"><p className="text-xs uppercase tracking-[0.2em] text-accent-gold">SOSRO DCC</p><h1 className="mt-3 font-display text-3xl">Menunggu penetapan peran</h1><p className="mt-3 text-sm text-muted-foreground">Anda sudah masuk sebagai {team.user.email}. Admin perlu menetapkan SPV, ASM, atau Sales Manager sebelum Anda dapat melihat data depo.</p><div className="mt-5 flex gap-3"><button type="button" onClick={() => void cache.invalidateQueries({ queryKey: ["dcc-team-state"] })} className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground">Periksa peran</button><button type="button" onClick={() => void logout()} className="rounded-md border border-border px-4 py-2 text-sm">Keluar akun</button></div></div></div>;
-  if (!loaded || dataError) return <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-lg"><h1 className="font-display text-2xl">{dataError ? "Data tim belum bisa dimuat" : "Memuat data tim…"}</h1><p className="mt-2 text-sm text-muted-foreground">{dataError || "Membaca seluruh sumber penjualan dan stok privat."}</p>{dataError && <button type="button" onClick={() => setReload((n) => n + 1)} className="mt-4 rounded-md bg-primary px-4 py-2 text-primary-foreground">Coba lagi</button>}</div></div>;
+  if ((!loaded || dataError) && !deck) return <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-lg"><h1 className="font-display text-2xl">{dataError ? "Data tim belum bisa dimuat" : "Memuat data tim…"}</h1><p className="mt-2 text-sm text-muted-foreground">{dataError || "Membaca seluruh sumber penjualan dan stok privat."}</p>{dataError && <button type="button" onClick={() => setReload((n) => n + 1)} className="mt-4 rounded-md bg-primary px-4 py-2 text-primary-foreground">Coba lagi</button>}</div></div>;
 
   return (
     <div className={cn("flex min-h-screen bg-background text-foreground", printing && "w-[277mm]")}>
@@ -506,7 +538,7 @@ export function Dashboard() {
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2">
               <button type="button" onClick={() => setMod("data")} title="Buka Data Center" className="hidden min-h-9 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 lg:inline-flex"><CalendarClock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden /><StatusTag tone={fresh.tone}>{fresh.text}</StatusTag></button>
-              <Popover><PopoverTrigger aria-label="Profil akun" className="hidden h-9 max-w-40 items-center gap-2 rounded-md border border-border bg-card px-3 text-xs font-semibold sm:flex"><Users className="h-3.5 w-3.5" aria-hidden />{canEdit ? "Admin" : ROLES[role].label}</PopoverTrigger><PopoverContent align="end" className="w-64"><p className="truncate text-sm font-semibold">{team.user.email}</p><p className="mt-1 text-xs text-muted-foreground">{ROLES[role].label} · {ROLES[role].tag}</p><button type="button" onClick={() => void logout()} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs font-semibold">Keluar akun</button></PopoverContent></Popover>
+              <Popover><PopoverTrigger aria-label="Profil akun" className="hidden h-9 max-w-40 items-center gap-2 rounded-md border border-border bg-card px-3 text-xs font-semibold sm:flex"><Users className="h-3.5 w-3.5" aria-hidden />{team.admin ? "Admin" : ROLES[role].label}</PopoverTrigger><PopoverContent align="end" className="w-64"><p className="truncate text-sm font-semibold">{profile.data?.display_name || team.user.email}</p><p className="truncate text-xs text-muted-foreground">{team.user.email}</p><p className="mt-1 text-xs text-muted-foreground">{ROLES[role].label} · {ROLES[role].tag}</p><button type="button" onClick={() => void logout()} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs font-semibold">Keluar akun</button></PopoverContent></Popover>
               <Popover>
                 <PopoverTrigger aria-label={`Notifikasi: ${highAlerts} prioritas tinggi`} className="relative grid h-9 w-9 place-items-center rounded-md border border-border bg-card hover:border-primary"><Bell className="h-4 w-4" aria-hidden />{highAlerts > 0 && <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-bold text-destructive-foreground">{highAlerts}</span>}</PopoverTrigger>
                 <PopoverContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-0">
@@ -607,31 +639,33 @@ export function Dashboard() {
             <>
               <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Satu data bersama untuk seluruh tim. Filter pribadi tidak dibagikan.</p><button type="button" onClick={() => { setReload((n) => n + 1); void cache.invalidateQueries({ queryKey: ["dcc-team-state"] }); void cache.invalidateQueries({ queryKey: ["dcc-stock-inputs"] }); }} className="inline-flex min-h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-xs font-semibold"><RotateCcw className="h-3.5 w-3.5" />Muat ulang data tim</button></div>
               <DataStatus sources={sources} />
+              <AuditHistory kind="sync" />
               {legacy && canEdit && !team.sources.length && !team.targets && <Panel title="Data lama di peramban ini" note="Tidak dipakai sebagai data tim sampai Anda memindahkannya. Data lama tidak dihapus."><p className="text-sm text-muted-foreground">Pindahkan ringkasan penjualan dan target tersimpan, atau Sync ulang file asli agar rincian SKU lengkap.</p><button type="button" onClick={() => void importLegacy()} className="mt-3 rounded-md border border-border px-4 py-2 text-sm font-semibold">Pindahkan data lama ke tim</button>{importMsg && <p role="status" className="mt-2 text-sm">{importMsg}</p>}</Panel>}
               <Panel title="Hubungkan dan sinkronkan" note="Tempel link Google Sheets (dibagikan ke “siapa saja yang memiliki link”) atau unggah file.">
                 <fieldset disabled={!canEdit}><SourcePanel only={[0, 1, 3]} targetAdj={targetAdj} setTargetAdj={setTargetAdj} targets={targets} setTargets={setTargets} scoped={scoped} setScoped={setScoped} reps={reps} mode={targetMode} setMode={setTargetMode} sheets={sheets} setSheets={setSheets} onSync={loadSheet} syncMsg={syncMsg} /></fieldset>
-                {!canEdit && <p className="mt-3 text-xs text-muted-foreground">Hanya admin yang dapat Sync data. Semua anggota tim membaca sumber yang sama.</p>}
+                {!canEdit && <p className="mt-3 text-xs text-muted-foreground">Hanya System Admin dan Sales Manager yang dapat Sync data. Semua anggota tim membaca sumber yang sama.</p>}
               </Panel>
             </>
           )}
 
           {mod === "target" && (
-            <Panel title="Target 2026 (RTD / RTS)" note="Rupiah penuh, apa adanya. Sync sheet mengganti seluruh target tersimpan.">
+            <><div className="flex items-center justify-between gap-3"><p className="text-xs text-muted-foreground">Versi resmi {team.targets?.version ?? 0} · {team.targets?.approved_at ? `disetujui ${stamp(team.targets.approved_at)}` : "belum disetujui System Admin"}</p>{team.admin && team.targets && !team.targets.approved_at && <button type="button" onClick={() => setConfirmation({ title: "persetujuan target", needsReason: false, description: `Setujui target resmi versi ${team.targets!.version}. Persetujuan dicatat dengan akun dan waktu.`, run: async () => { await approval.mutateAsync({data:{version:team.targets!.version}}); } })} className="rounded-md border border-border bg-card px-3 py-2 text-xs font-semibold">Setujui target resmi</button>}</div><AuditHistory kind="target" /><Panel title="Target 2026 (RTD / RTS)" note="Rupiah penuh, apa adanya. Sync sheet mengganti seluruh target tersimpan.">
               <div className="max-w-2xl"><fieldset disabled={!canEdit}><SourcePanel only={[2]} targetAdj={targetAdj} setTargetAdj={(v) => { setTargetAdj(v); setTargetDirty(true); }} targets={targets} setTargets={(v) => { setTargets(v); setTargetDirty(true); }} scoped={scoped} setScoped={(v) => { setScoped(v); setTargetDirty(true); }} reps={reps} mode={targetMode} setMode={setTargetMode} sheets={sheets} setSheets={setSheets} onSync={loadSheet} syncMsg={syncMsg} /></fieldset>
-                {canEdit ? <div className="mt-4 flex items-center gap-3"><button type="button" onClick={() => void saveManual()} disabled={targetSave.isPending || !targetDirty} className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-40">{targetSave.isPending ? "Menyimpan…" : "Simpan target untuk tim"}</button><p className="text-xs text-muted-foreground">{targetDirty ? "Ada perubahan belum disimpan." : "Semua perubahan tersimpan."}</p></div> : <p className="mt-3 text-xs text-muted-foreground">Hanya admin yang dapat mengubah target.</p>}
-                {targetSave.error && <p role="alert" className="mt-2 text-sm text-danger">Target belum tersimpan. Coba lagi.</p>}
+                {canEdit ? <div className="mt-4 flex items-center gap-3"><button type="button" onClick={() => void saveManual()} disabled={targetSave.isPending || !targetDirty} className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-40">{targetSave.isPending ? "Menyimpan…" : "Simpan target untuk tim"}</button><p className="text-xs text-muted-foreground">{targetDirty ? "Ada perubahan belum disimpan." : "Semua perubahan tersimpan."}</p></div> : <p className="mt-3 text-xs text-muted-foreground">Hanya System Admin dan Sales Manager yang dapat mengubah target.</p>}
+                {targetSave.error && <p role="alert" className="mt-2 text-sm text-danger">{targetSave.error.message}</p>}
               </div>
-            </Panel>
+            </Panel></>
           )}
 
           {mod === "settings" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Panel title="Profil dan akses" note="Peran melekat pada akun dan ditetapkan admin.">
                 <p className="text-sm font-semibold">{team.user.email}</p><p className="mt-2 font-display text-xl">{ROLES[role].label} · {ROLES[role].tag}</p><p className="mt-2 text-sm text-muted-foreground">{ROLES[role].focus}</p>
-                <p className="mt-3 text-xs text-muted-foreground">{canEdit ? "Admin: dapat Sync data, mengubah target, serta menetapkan peran tim." : "Dapat membaca data tim. Sync dan perubahan target dilakukan admin."}</p>
+                <p className="mt-3 text-xs text-muted-foreground">{team.admin ? "System Admin: kelola data, target resmi, konfigurasi, dan peran tim." : canEdit ? "Sales Manager: kelola data dan target resmi. Pengelolaan akun dan konfigurasi hanya untuk System Admin." : "Baca-saja: data dan target dikelola System Admin atau Sales Manager."}</p>
                 <button type="button" onClick={() => void logout()} className="mt-4 rounded-md border border-border px-3 py-2 text-sm font-semibold">Keluar akun</button>
               </Panel>
-              {canEdit && <TeamSettings />}
+              <ProfileSettings id={team.user.id} />
+              {team.admin && <TeamSettings />}
               <Panel title="Filter dan tampilan">
                 <p className="text-sm text-muted-foreground">Filter berlaku untuk semua modul dan tetap sama saat berpindah modul atau masuk Mode Presentasi.</p>
                 <ul className="mt-3 flex flex-wrap gap-1.5">{filterChips.map((f) => <li key={f} className="rounded-sm border border-border px-2 py-0.5 text-xs">{f}</li>)}</ul>
@@ -641,8 +675,9 @@ export function Dashboard() {
           )}
         </main>
       </div>
+      <ConfirmChange key={confirmation?.title ?? "none"} request={confirmation} close={() => setConfirmation(null)} />
       <MobileNav mod={mod} setMod={setMod} alertCount={highAlerts} />
-      <PrepDialog open={prepOpen} onOpenChange={setPrepOpen} role={role}
+      <PrepDialog preferredMotion={profile.data?.presentation_motion ?? true} open={prepOpen} onOpenChange={setPrepOpen} role={role}
         info={{ period: spanLabel, filters: filterChips.slice(1), sources: sources.map((s) => `${s.name}: ${s.status}${s.count !== "–" ? ` · ${s.count}` : ""}`) }}
         onStart={(c) => { setDeck(snapshot(c)); setPrepOpen(false); }} />
       {deck && <Presentation snap={deck} onExit={() => setDeck(null)} onRebuild={() => setDeck(snapshot({ title: deck.title, slides: deck.slides, anim: deck.anim }))} />}

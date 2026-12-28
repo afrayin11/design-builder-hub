@@ -61,6 +61,7 @@
   --color-accent-gold: var(--accent-gold);
   --color-gold: var(--gold);
   --color-stage: var(--stage);
+  --color-screen-off: var(--screen-off);
   --color-paper: var(--paper);
   --color-highlight: var(--highlight);
   --color-hero-from: var(--hero-from);
@@ -132,6 +133,7 @@
   --gold: oklch(0.7 0.085 85);
   --accent-gold: oklch(0.5 0.085 80);
   --stage: oklch(0.19 0.028 170);
+  --screen-off: oklch(0 0 0);
   --paper: oklch(0.975 0.006 100);
   --shadow-elevated: 0 1px 0 0 color-mix(in oklab, var(--foreground) 4%, transparent);
   --glow-primary: 0 6px 18px -10px color-mix(in oklab, var(--primary) 55%, transparent);

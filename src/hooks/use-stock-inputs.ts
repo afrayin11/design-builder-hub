@@ -23,7 +23,7 @@ async function fetchInputs() {
 /** Shared stock edits: the server and RLS both enforce who may edit. */
 export function useStockInputs(canEdit: boolean, isExample: boolean, enabled: boolean) {
   const cache = useQueryClient();
-  const q = useQuery({ queryKey: ["dcc-stock-inputs"], queryFn: fetchInputs, enabled });
+  const q = useQuery({ queryKey: ["dcc-stock-inputs"], queryFn: fetchInputs, refetchInterval: 30_000, enabled });
   const save = useServerFn(saveStockInput);
   const [error, setError] = useState("");
   const m = useMutation({ mutationFn: save, onSuccess: () => { setError(""); void cache.invalidateQueries({ queryKey: ["dcc-stock-inputs"] }); }, onError: () => setError("Perubahan belum tersimpan. Coba lagi.") });

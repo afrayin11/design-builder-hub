@@ -11,3 +11,5 @@ export const targetPayload = z.object({
 export type TargetPayload = z.infer<typeof targetPayload>;
 export const stockPayload = z.object({ code: z.string().trim().min(1).max(160), field: z.enum(["bdp", "price"]), value: amount });
 export type StockPayload = z.infer<typeof stockPayload>;
+
+export const targetChange = targetPayload.extend({ expected: z.number().int().nonnegative(), reason: z.string().trim().min(5).max(1000), sync_id: z.string().uuid().nullable().default(null) });

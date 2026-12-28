@@ -15,6 +15,41 @@
       "when": 1798447378637,
       "tag": "0001_dcc_first_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798447577292,
+      "tag": "0002_dcc_audited_sync_and_targets",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798447700756,
+      "tag": "0003_dcc_import_validation",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798447852447,
+      "tag": "0004_dcc_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798447908476,
+      "tag": "0005_dcc_single_admin_claim",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798448231488,
+      "tag": "0006_dcc_duplicate_targets",
+      "breakpoints": true
     }
   ]
 }
