@@ -1,14 +1,15 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Boxes, ChevronDown, Clock, Package, Search, Truck, Wallet } from "lucide-react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Boxes, ChevronDown, Clock, Search, Truck, Wallet } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { typedInt } from "@/lib/num";
-import { RTS_STOCK_GROUPS, STOCK, TARGET_DOI } from "@/lib/sosro-data";
-import { catOfGroup, skuDemand, weightedDoi, type StockRow } from "@/lib/stock";
-import type { DmsRow } from "@/lib/dms";
+import { TARGET_DOI } from "@/lib/sosro-data";
+import { weightedDoi, type Demand, type StockRow } from "@/lib/stock";
+import { MOCK_STOCK, calcStock, statusOf, sumRow, type StockCalc, type StockStatus } from "@/lib/stock-calc";
+import type { StockInputs } from "@/hooks/use-stock-inputs";
 
-type Status = "all" | "kritis" | "waspada" | "aman" | "over";
-const statusOf = (d: number): Exclude<Status, "all"> => (d < 15 ? "kritis" : d <= 30 ? "waspada" : d <= 59 ? "aman" : "over");
+type Status = "all" | StockStatus;
+// status is always icon + words, never colour alone
 const STATUS_META = {
   kritis: { label: "🚨 Kritis", cls: "bg-danger/15 text-danger font-bold" },
   waspada: { label: "⚠️ Waspada", cls: "bg-warning/15 text-warning" },
@@ -18,23 +19,7 @@ const STATUS_META = {
 const rp = (v: number) => `Rp ${Math.round(v).toLocaleString("id-ID")}`;
 const n = (v: number) => Math.round(v).toLocaleString("id-ID");
 const n1 = (v: number) => v.toLocaleString("id-ID", { maximumFractionDigits: 1 });
-
-// Mock fallback converted to the DMS stock shape
-const MOCK: StockRow[] = STOCK.map((s) => {
-  const rts = RTS_STOCK_GROUPS.includes(s.group), cat = rts ? "RTS" : catOfGroup(s.group);
-  return { code: s.code, name: s.name, group: s.group, pack: s.pack, ctn: s.ctn, pcs: 0, value: s.ctn * s.price, price: s.price, nonSale: false, cat: cat === "LAIN" ? "PET" : cat, macro: rts ? "RTS" : "RTD" };
-});
-const MOCK_AVG = Object.fromEntries(STOCK.map((s) => [s.code, { a3: s.avg, a6: s.avg * 0.93 }]));
-const MOCK_BDP = Object.fromEntries(STOCK.map((s) => [s.code, s.bdp]));
-
-type C = StockRow & { avg: number; b: number; eff: number; doi: number; req: number; /** file price, shown as the hint of the price input */ filePrice: number; manual: number; mergedInto?: string };
-// subtotals add up every SKU of the group; DOI alone leaves out SKUs without sales
-const sumRow = (list: C[]) => { return {
-  ctn: list.reduce((a, s) => a + s.ctn, 0), bdp: list.reduce((a, s) => a + s.b, 0),
-  pcs: list.reduce((a, s) => a + s.pcs, 0), avg: list.reduce((a, s) => a + s.avg, 0),
-  req: list.reduce((a, s) => a + s.req, 0), val: list.reduce((a, s) => a + s.value, 0),
-  doi: weightedDoi(list),
-}; };
+type C = StockCalc;
 const doiDays = (d: number | null) => (d == null ? "–" : `${d.toFixed(1)} Hari`);
 
 /** Editable number cell (BDP, Harga / CTN): keeps its text locally; the table recalculates 400 ms after typing stops, or on blur / Enter. */
@@ -55,45 +40,16 @@ const NumCell = memo(function NumCell({ code, value, onCommit, label, hint = "0"
   );
 });
 
-export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms, search }: { cutoffLabel: string; stock: StockRow[] | null; dms: DmsRow[] | null; search?: string }) {
-  const [q, setQ] = useState(search ?? "");
-  useEffect(() => { if (search != null) setQ(search); }, [search]);
+export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, hasSales, demand, inputs }: { cutoffLabel: string; stock: StockRow[] | null; /** daily demand comes from the depot's own transactions */ hasSales: boolean; demand: { avg: Record<string, Demand>; merged: Record<string, string> }; inputs: StockInputs }) {
+  const [q, setQ] = useState("");
   const [group, setGroup] = useState<string>("All");
   const [status, setStatus] = useState<Status>("all");
   const [macro, setMacro] = useState<"all" | "RTD" | "RTS">("all");
   const [basis, setBasis] = useState<"a3" | "a6">("a3");
   const [closed, setClosed] = useState<string[]>([]);
-  const [bdp, setBdp] = useState<Record<string, number>>({});
-  // distributor purchase price per CTN typed by the user; empty = price from the stock file
-  const [prices, setPrices] = useState<Record<string, number>>({});
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    try { const d = JSON.parse(localStorage.getItem("sosro-bdp") || "null"); setBdp(d ?? MOCK_BDP); } catch { setBdp(MOCK_BDP); }
-    try { const d = JSON.parse(localStorage.getItem("sosro-stock-prices") || "null"); if (d && typeof d === "object") setPrices(d); } catch { /* keep empty */ }
-    setLoaded(true);
-  }, []);
-  useEffect(() => { if (loaded) localStorage.setItem("sosro-stock-prices", JSON.stringify(prices)); }, [prices, loaded]);
-  const commitPrice = useCallback((code: string, v: number) => setPrices((p) => { if ((p[code] ?? 0) === v) return p; const next = { ...p }; if (v) next[code] = v; else delete next[code]; return next; }), []);
-  useEffect(() => { if (loaded) localStorage.setItem("sosro-bdp", JSON.stringify(bdp)); }, [bdp, loaded]);
-  const commitBdp = useCallback((code: string, v: number) => setBdp((p) => ((p[code] ?? 0) === v ? p : { ...p, [code]: v })), []);
-
-  const rows = stock ?? MOCK;
-  // Daily demand per SKU from sales transactions (last 90 / 180 days), matched by code then name, Fruit Tea 500 ml folded into 450 ml
-  const { avg: avgMap, merged } = useMemo(() => (dms ? skuDemand(rows, dms) : { avg: MOCK_AVG, merged: {} as Record<string, string> }), [dms, rows]);
-
-  const calc = useMemo<C[]>(() => rows.map((s) => {
-    const d = avgMap[s.code], sells = !!d && (d.a3 > 0 || d.a6 > 0);
-    // a product that sells is never a non-sale item, whatever the file value says
-    const nonSale = s.nonSale && !sells;
-    const avg = nonSale ? 0 : (d?.[basis] ?? 0), b = bdp[s.code] ?? 0, eff = s.ctn + b;
-    const doi = avg ? eff / avg : eff ? Infinity : 0;
-    const req = avg ? Math.max(0, Math.round((TARGET_DOI - doi) * avg)) : 0;
-    // manual price: value = effective stock x price; otherwise the value stated in the file
-    const manual = prices[s.code] ?? 0;
-    const into = merged[s.code];
-    return { ...s, nonSale, avg, b, eff, doi, req, filePrice: s.price, manual, price: manual || s.price, value: manual ? eff * manual : s.value, ...(into ? { mergedInto: into } : {}) };
-  }), [rows, avgMap, merged, basis, bdp, prices]);
+  const { bdp, prices, commitBdp, commitPrice } = inputs;
+  const rows = stock ?? MOCK_STOCK;
+  const calc = useMemo<C[]>(() => calcStock(rows, demand.avg, demand.merged, basis, bdp, prices), [rows, demand, basis, bdp, prices]);
   // Everything the table and cards show, recomputed only when stock figures or a filter actually change
   const { groups, items, byGroup, K, total, critical, doiRtd, doiRts } = useMemo(() => {
     const scoped = calc.filter((s) => macro === "all" || s.macro === macro);
@@ -114,7 +70,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
     { icon: Boxes, label: "Stock On-Hand", v: `${n(K.ctn)} CTN` },
     { icon: Truck, label: "In-Transit / BDP", v: `${n(K.bdp)} CTN` },
     { icon: Wallet, label: "Nilai Inventori", v: `Rp ${(K.val / 1e9).toFixed(2)} M` },
-    { icon: Clock, label: "Rata-rata DOI Depo", v: "", sub: [["RTD", doiDays(doiRtd), "text-chart-3"], ["RTS", doiDays(doiRts), "text-warning"]] as const },
+    { icon: Clock, label: "Rata-rata DOI Depo", v: "", sub: [["RTD", doiDays(doiRtd), "text-primary"], ["RTS", doiDays(doiRts), "text-warning"]] as const },
     { icon: AlertTriangle, label: "SKU Kritis (DOI < 15)", v: `${critical} SKU`, danger: true },
   ];
   const c = "whitespace-nowrap px-3 py-2.5 text-right tabular-nums";
@@ -123,17 +79,14 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end gap-4">
-        <span className="font-display text-4xl font-semibold text-primary"><Package className="h-9 w-9" /></span>
-        <div><h2 className="font-display text-xl font-semibold">Monitoring Stok & DOI Depo</h2><p className="text-sm text-muted-foreground">Posisi Stok per Tanggal: <span className="font-semibold text-primary">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `File stok DMS (${stock.length} SKU)` : "Data contoh"} · AVG {dms ? "dari transaksi DMS" : "contoh"}{nonSaleCount > 0 && ` · ${nonSaleCount} item non-jual (nilai 0) tidak masuk DOI`}</p></div>
-      </div>
+      <p className="text-sm text-muted-foreground">Posisi stok per <span className="font-semibold text-foreground">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `file stok DMS (${stock.length} SKU)` : "data contoh"} · AVG {hasSales ? "dari transaksi DMS" : "contoh"}{nonSaleCount > 0 && ` · ${nonSaleCount} item non-jual (nilai 0) tidak masuk DOI`}</p>
 
       <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">
         {kpis.map((k) => (
           <div key={k.label} className={cn("glass-card p-4 sm:p-5", k.danger && critical > 0 && "border-danger/40")}>
             <div className="flex items-center gap-2.5">
-              <span className={cn("grid h-8 w-8 place-items-center rounded-xl bg-surface", k.danger ? "text-danger" : "text-primary")}><k.icon className="h-4 w-4" /></span>
-              <span className="text-sm font-medium text-muted-foreground">{k.label}</span>
+              <k.icon className={cn("h-4 w-4 shrink-0", k.danger ? "text-danger" : "text-primary")} aria-hidden />
+              <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{k.label}</span>
             </div>
             {k.sub ? (
               <dl className="mt-3 space-y-1">
@@ -148,7 +101,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
         ))}
       </div>
 
-      <div className="glass-card space-y-3 p-5 hover:translate-y-0">
+      <div className="glass-card space-y-3 p-5">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative w-full max-w-sm"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari kode / nama produk (FTC20, Tebs...)" className="pl-8" /></div>
@@ -175,7 +128,7 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, dms
         </div>
       </div>
 
-      <div className="glass-card overflow-hidden hover:translate-y-0">
+      <div className="glass-card overflow-hidden">
         <div className="max-h-[70vh] overflow-auto">
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10 bg-card text-muted-foreground">

@@ -1,89 +1,140 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, BarChart3, ChevronDown, Gauge, LayoutDashboard, PieChart as PieIcon, Search, Settings,
-  Table2, Target, CalendarDays, TrendingDown, TrendingUp, Users, Wallet, Scale, Link2, Warehouse,
-  ChevronLeft, ChevronRight, Database, Maximize, Minimize, Printer, RotateCcw, SlidersHorizontal, Sparkles,
+  BarChart3, Bell, CalendarClock, ChevronDown, Gauge, Info, Link2, PieChart as PieIcon, Presentation as PresentationIcon,
+  RotateCcw, Search, SlidersHorizontal, Table2, Target, Users,
 } from "lucide-react";
-import {
-  Bar, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from "recharts";
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { StockMonitor } from "@/components/StockMonitor";
+import { MobileNav, NAV, Sidebar } from "@/components/dcc/Shell";
+import { Empty, Meter, Panel, Seg, Stat, StatusTag, type Tone } from "@/components/dcc/ui";
+import { TrendChart } from "@/components/dcc/charts";
+import { AlertCard, AlertsModule, ChannelTable, DataStatus, RankList, ReportModule, SalesModule, type ChannelRow, type RepRow, type SourceStatus } from "@/components/dcc/modules";
+import { Presentation, PrepDialog, stamp, type SlideId, type Snapshot } from "@/components/dcc/presentation";
 import { PACKAGING, type Period, CHANNELS, CLOSED_MONTHS, MONTHS, MONTHS_ID, YEARS, CATEGORY_MAP, type PackCat, OUTLETS, REPS, TOTAL_WEIGHT, monthly, type Channel, type Rep } from "@/lib/sosro-data";
-import { loadStock, type StockRow } from "@/lib/stock";
+import { loadStock, skuDemand, type StockRow } from "@/lib/stock";
+import { MOCK_AVG, MOCK_STOCK, calcStock, stockSummary } from "@/lib/stock-calc";
+import { useStockInputs } from "@/hooks/use-stock-inputs";
 import { buildInsights } from "@/lib/insights";
+import { buildAlerts } from "@/lib/alerts";
 import { fetchDms, parseDms, saveSummary, loadSummary, mergeParts, type DmsRow } from "@/lib/dms";
 import { loadTargets } from "@/lib/targets";
 import { typedInt } from "@/lib/num";
+import { fmt, pct, rpFull, signed } from "@/lib/format";
+import { sumSpan, type Cat, type Span, type YD } from "@/lib/period";
+import { ROLES, type ModId, type Role } from "@/lib/dcc";
+import { downloadCsv } from "@/lib/download";
 type PackRow = (typeof PACKAGING)[number];
-type Outlet = { name: string; channel?: string | undefined; value: number };
+type Outlet = { name: string; channel?: string | undefined; value: number; ly?: number };
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Sosro Distribution Command Center" },
-      { name: "description", content: "Executive dashboard for Sosro sales target, realization, gap and brand performance." },
-      { property: "og:title", content: "Sosro Distribution Command Center" },
-      { property: "og:description", content: "Executive monitoring of target vs realization, growth and brand contribution." },
+      { title: "SOSRO Distribution Command Center" },
+      { name: "description", content: "Dasbor eksekutif Sosro: target vs realisasi, kinerja salesman, outlet, kemasan, stok dan DOI, serta mode presentasi." },
+      { property: "og:title", content: "SOSRO Distribution Command Center" },
+      { property: "og:description", content: "Target vs realisasi, kinerja salesman, outlet, kemasan, stok dan DOI dalam satu dasbor." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Dashboard,
 });
 
-const fmt = (v: number) => {
-  const a = Math.abs(v), s = v < 0 ? "-" : "";
-  if (a >= 1e12) return `${s}Rp ${(a / 1e12).toFixed(2)} T`;
-  if (a >= 1e9) return `${s}Rp ${(a / 1e9).toFixed(2)} M`;
-  if (a >= 1e6) return `${s}Rp ${Math.round(a / 1e6)} Jt`;
-  return `${s}Rp ${a.toLocaleString("id-ID")}`;
-};
-const rpFull = (v: number) => `Rp ${Math.round(v).toLocaleString("id-ID")}`;
 const cleanNum = typedInt;
-const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
-type Cat = "all" | "rtd" | "rts";
 const CHART_COLORS = ["var(--chart-1)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-2)", "var(--muted-foreground)"];
+type Tg = { rtd: number; rts: number }[];
+type MA = { rtdR: number; rtsR: number; rtdLY: number; rtsLY: number };
+const zeroMA = (): MA[] => Array.from({ length: 12 }, () => ({ rtdR: 0, rtsR: 0, rtdLY: 0, rtsLY: 0 }));
+const DEFAULT_TARGETS = () => monthly.map((m) => ({ rtd: m.rtdTarget, rts: m.rtsTarget }));
+
+/**
+ * Monthly target / realisation / last year for one scope (the depot or one salesman).
+ * `a` = sums from the DMS rows; undefined = example data. Months after the selected one have no realisation;
+ * a month still running has its target scaled to the cut-off day.
+ */
+function buildYd(a: MA[] | undefined, tg: Tg, year: number, month: number, frac: number): YD[] {
+  return monthly.map((m, i) => {
+    const x = a?.[i];
+    const base = year === 2026
+      ? { rtdT: tg[i]!.rtd, rtsT: tg[i]!.rts, rtdR: x ? x.rtdR : m.rtdReal, rtsR: x ? x.rtsR : m.rtsReal, rtdLY: x ? x.rtdLY : m.rtdLY, rtsLY: x ? x.rtsLY : m.rtsLY }
+      : x ? { rtdT: x.rtdLY * 1.05, rtsT: x.rtsLY * 1.05, rtdR: x.rtdR, rtsR: x.rtsR, rtdLY: x.rtdLY, rtsLY: x.rtsLY }
+      : { rtdT: m.rtdLY * 1.05, rtsT: m.rtsLY * 1.05, rtdR: m.rtdLY, rtsR: m.rtsLY, rtdLY: m.rtdLY * 0.92, rtsLY: m.rtsLY * 0.92 };
+    if (i > month) return { ...base, rtdR: 0, rtsR: 0 };
+    if (i === month && frac < 1) {
+      if (x) return { ...base, rtdT: base.rtdT * frac, rtsT: base.rtsT * frac };
+      return { rtdT: base.rtdT * frac, rtsT: base.rtsT * frac, rtdR: base.rtdR * frac, rtsR: base.rtsR * frac, rtdLY: base.rtdLY * frac, rtsLY: base.rtsLY * frac };
+    }
+    return base;
+  });
+}
+
+/** Packaging table figures for MTD or YTD ("yoy" reads the YTD figures). */
+function calcPack(SRC: PackRow[], period: Period, factor: number, mScale: number, yScale: number) {
+  const rows = SRC.map((p) => {
+    const sc = period === "mtd" ? mScale : yScale;
+    const vol = (period === "mtd" ? p.mtdVol : p.ytdVol) * factor * sc;
+    const val = (period === "mtd" ? p.mtdVal : p.ytdVal) * factor * sc;
+    const lyv = period === "mtd" ? p.lyMtdVal : p.lyYtdVal;
+    const gwt = lyv ? (period === "mtd" ? p.mtdVal : p.ytdVal) / lyv - 1 : 0;
+    return { ...p, vol, val, gwt, lyv };
+  });
+  const total = rows.reduce((a, r) => a + r.val, 0) || 1;
+  const totalVol = rows.reduce((a, r) => a + r.vol, 0);
+  const lyTotal = SRC.reduce((a, p) => a + (period === "mtd" ? p.lyMtdVal * mScale : p.lyYtdVal * yScale), 0) * factor || 1;
+  return { rows, total, totalVol, lyTotal };
+}
+
+const SPANS = [["mtd", "MTD"], ["ytd", "YTD"], ["fy", "Full Year"]] as const;
+const CATS = [["all", "Semua"], ["rtd", "RTD"], ["rts", "RTS"]] as const;
+const SOURCE_NAMES = ["Penjualan baseline (tahun lalu)", "Realisasi tahun berjalan", "Target 2026", "Stok depo"];
+type Meta = { at: string; count: number } | null;
 
 function Dashboard() {
   const [selected, setSelected] = useState<string[]>(REPS.map((r) => r.id));
   const [channel, setChannel] = useState<Channel | "All">("All");
   const [cat, setCat] = useState<Cat>("all");
+  const [span, setSpan] = useState<Span>("mtd");
   const [targetAdj, setTargetAdj] = useState(100);
-  const [tab, setTab] = useState(0);
-  const [view, setView] = useState<"exec" | "stock">("exec");
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [period, setPeriod] = useState<Period>("ytd");
+  const [mod, setMod] = useState<ModId>("overview");
+  const [role, setRole] = useState<Role>("sm");
   const [year, setYear] = useState(2026);
   const [month, setMonth] = useState(9);
   const [cutoff, setCutoff] = useState<"full" | "daily">("daily");
   const [today, setToday] = useState(4);
   const [targetMode, setTargetMode] = useState<"link" | "manual">("manual");
-  const [targets, setTargets] = useState(() => monthly.map((m) => ({ rtd: m.rtdTarget, rts: m.rtsTarget })));
+  const [targets, setTargets] = useState<Tg>(DEFAULT_TARGETS);
   const [scoped, setScoped] = useState<Record<string, Tg>>({});
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
-  const [present, setPresent] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [prepOpen, setPrepOpen] = useState(false);
+  const [deck, setDeck] = useState<Snapshot | null>(null);
   const [sheets, setSheets] = useState<string[]>(["", "", "", ""]);
   const [dmsParts, setDmsParts] = useState<(DmsRow[] | null)[]>([null, null]);
   const partsRef = useRef(dmsParts);
   const [syncMsg, setSyncMsg] = useState<string[]>(["", "", "", ""]);
+  const [meta, setMeta] = useState<Meta[]>([null, null, null, null]);
   const [stock, setStock] = useState<StockRow[] | null>(null);
+  const stockInputs = useStockInputs();
   // a month present in the second source is never counted from the first one as well
   const dms = useMemo(() => mergeParts(dmsParts[0] ?? null, dmsParts[1] ?? null), [dmsParts]);
   // exactly the 7 salesman groups: every DMS name is normalized into one of them
   const reps: Rep[] = REPS;
+  const mark = (i: number, count: number) => setMeta((m) => m.map((x, j) => (j === i ? { at: new Date().toISOString(), count } : x)));
   const loadSheet = async (i: number, src: string | File) => {
     setSyncMsg((s) => s.map((x, j) => (j === i ? "Sinkronisasi..." : x)));
     try {
       if (i === 3) {
-        const st = await loadStock(src); setStock(st);
+        const st = await loadStock(src); setStock(st); mark(i, st.length);
         setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${st.length} SKU stok dimuat` : x))); return;
       }
       if (i === 2) {
@@ -97,12 +148,13 @@ function Dashboard() {
           for (const id of ids) next[id] = Array.from({ length: 12 }, (_, m) => ({ rtd: Math.round(rtd.by[id]?.[m] ?? 0), rts: Math.round(rts.by[id]?.[m] ?? 0) }));
           return next;
         });
+        mark(i, ids.length);
         const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
         setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${ids.length ? `${ids.length} salesman & Total Depo` : "Total Depo"} target 2026 dimuat · RTD ${rpFull(sum(rtd.total))} · RTS ${rpFull(sum(rts.total))}` : x))); return;
       }
       const rows = typeof src === "string" ? await fetchDms(src) : await parseDms(src);
       const n = partsRef.current.map((x, j) => (j === i ? rows : x));
-      partsRef.current = n; setDmsParts(n);
+      partsRef.current = n; setDmsParts(n); mark(i, rows.length);
       // saving the summary is heavy: do it after the screen has updated, never inside the state update
       setTimeout(() => saveSummary(n.flatMap((x) => (x ? x.filter((r) => !r.only) : []))), 0);
       setSyncMsg((s) => s.map((x, j) => (j === i ? `✓ ${rows.length.toLocaleString("id-ID")} baris dimuat` : x)));
@@ -121,6 +173,8 @@ function Dashboard() {
       if (d.targets?.length === 12) setTargets(d.targets);
       if (d.targetMode) setTargetMode(d.targetMode);
       if (d.scoped && typeof d.scoped === "object") setScoped(d.scoped);
+      if (d.role && d.role in ROLES) setRole(d.role);
+      if (Array.isArray(d.meta) && d.meta.length === 4) setMeta(d.meta);
       const saved = loadSummary(); if (saved?.length) { partsRef.current = [saved, null]; setDmsParts(partsRef.current); }
       if (Array.isArray(d.sheets)) {
         setSheets(d.sheets);
@@ -132,8 +186,8 @@ function Dashboard() {
     setLoaded(true);
   }, []);
   useEffect(() => {
-    if (loaded) localStorage.setItem("sosro-settings", JSON.stringify({ v: 2, repsV: 7, today, selected, targetAdj, year, month, cutoff, targets, targetMode, sheets, scoped }));
-  }, [loaded, selected, targetAdj, year, month, cutoff, targets, targetMode, today, sheets, scoped]);
+    if (loaded) localStorage.setItem("sosro-settings", JSON.stringify({ v: 2, repsV: 7, today, selected, targetAdj, year, month, cutoff, targets, targetMode, sheets, scoped, role, meta }));
+  }, [loaded, selected, targetAdj, year, month, cutoff, targets, targetMode, today, sheets, scoped, role, meta]);
 
   const pickChannel = (c: Channel | "All") => { setChannel(c); setSelected(reps.filter((r) => c === "All" || r.channel === c).map((r) => r.id)); };
 
@@ -142,24 +196,30 @@ function Dashboard() {
   const frac = cutDay / days;
   const cutLabel = `${cutDay} ${MONTHS[month]} ${year}`;
 
-  // Real DMS aggregation pipeline (null = fall back to mock data)
+  // Real DMS aggregation pipeline (null = fall back to example data)
   const agg = useMemo(() => {
     if (!dms) return null;
     const sel = new Set(selected);
     const f = dms.filter((r) => sel.has(r.sales) && (channel === "All" || r.ch === channel));
-    const M = Array.from({ length: 12 }, () => ({ rtdR: 0, rtsR: 0, rtdLY: 0, rtsLY: 0 }));
+    const M = zeroMA();
+    const S: Record<string, MA[]> = {};
     const cats = Object.keys(CATEGORY_MAP) as PackCat[];
     const P = Object.fromEntries(cats.map((c) => [c, { cat: c, brand: CATEGORY_MAP[c].join(" / "), mtdVol: 0, mtdVal: 0, ytdVol: 0, ytdVal: 0, lyYtdVal: 0, lyMtdVal: 0 }])) as Record<PackCat, PackRow>;
-    const cust = new Map<string, Outlet>();
-    let ytdTotal = 0;
+    const cust = new Map<string, Outlet>(), lyCust = new Map<string, number>();
+    let ytdTotal = 0, last = 0;
     for (const r of f) {
       const i = r.m - 1;
       if (i < 0 || i > month || (i === month && r.d > cutDay)) continue;
       const cur = r.y === year, ly = r.y === year - 1;
       if (!cur && !ly) continue;
-      if (r.only === "c") { if (cur) { ytdTotal += 0; const o = cust.get(r.cust) ?? { name: r.cust, channel: r.ch, value: 0 }; o.value += r.amt; cust.set(r.cust, o); } continue; }
-      const m = M[i]!;
-      if (cur) { if (r.rts) m.rtsR += r.amt; else m.rtdR += r.amt; } else { if (r.rts) m.rtsLY += r.amt; else m.rtdLY += r.amt; }
+      if (r.only === "c") {
+        if (cur) { const o = cust.get(r.cust) ?? { name: r.cust, channel: r.ch, value: 0 }; o.value += r.amt; cust.set(r.cust, o); }
+        else lyCust.set(r.cust, (lyCust.get(r.cust) ?? 0) + r.amt);
+        continue;
+      }
+      const m = M[i]!, sm = (S[r.sales] ??= zeroMA())[i]!;
+      if (cur) { if (r.rts) { m.rtsR += r.amt; sm.rtsR += r.amt; } else { m.rtdR += r.amt; sm.rtdR += r.amt; } }
+      else if (r.rts) { m.rtsLY += r.amt; sm.rtsLY += r.amt; } else { m.rtdLY += r.amt; sm.rtdLY += r.amt; }
       const p = r.cat ? P[r.cat] : null;
       if (p) {
         if (cur) { p.ytdVal += r.amt; p.ytdVol += r.ctn; if (i === month) { p.mtdVal += r.amt; p.mtdVol += r.ctn; } }
@@ -167,13 +227,14 @@ function Dashboard() {
       }
       if (cur) {
         ytdTotal += r.amt;
+        last = Math.max(last, r.m * 100 + r.d);
         if (r.only) continue;
         const o = cust.get(r.cust) ?? { name: r.cust, channel: r.ch, value: 0 };
         o.value += r.amt; cust.set(r.cust, o);
-      }
+      } else if (!r.only) lyCust.set(r.cust, (lyCust.get(r.cust) ?? 0) + r.amt);
     }
-    const outlets = [...cust.values()].sort((a, b) => b.value - a.value).slice(0, 15);
-    return { M, pack: cats.map((c) => P[c]), outlets, ytdTotal };
+    const outlets = [...cust.values()].sort((a, b) => b.value - a.value).slice(0, 15).map((o) => ({ ...o, ly: lyCust.get(o.name) ?? 0 }));
+    return { M, S, pack: cats.map((c) => P[c]), outlets, ytdTotal, last };
   }, [dms, selected, channel, year, month, cutDay]);
 
   const factor = useMemo(() => {
@@ -195,66 +256,74 @@ function Dashboard() {
       const w = (REPS.find((x) => x.id === r.id)?.weight ?? 0) / TOTAL_WEIGHT;
       targets.forEach((t, i) => { const o = has ? own![i]! : { rtd: t.rtd * w, rts: t.rts * w }; sum[i]!.rtd += o.rtd; sum[i]!.rts += o.rts; });
     }
-    const k = factor || 1; // later multiplied by factor in mock mode
+    const k = factor || 1; // later multiplied by factor in example mode
     return { effTargets: sum.map((t) => ({ rtd: t.rtd / k, rts: t.rts / k })), missingTarget: missing };
   }, [reps, selected, channel, targets, scoped, factor]);
 
-  const yd = useMemo(() => monthly.map((m, i) => {
-    const a = agg?.M[i];
-    const base = year === 2026
-      ? { rtdT: effTargets[i]!.rtd, rtsT: effTargets[i]!.rts, rtdR: a ? a.rtdR : m.rtdReal, rtsR: a ? a.rtsR : m.rtsReal, rtdLY: a ? a.rtdLY : m.rtdLY, rtsLY: a ? a.rtsLY : m.rtsLY }
-      : a ? { rtdT: a.rtdLY * 1.05, rtsT: a.rtsLY * 1.05, rtdR: a.rtdR, rtsR: a.rtsR, rtdLY: a.rtdLY, rtsLY: a.rtsLY }
-      : { rtdT: m.rtdLY * 1.05, rtsT: m.rtsLY * 1.05, rtdR: m.rtdLY, rtsR: m.rtsLY, rtdLY: m.rtdLY * 0.92, rtsLY: m.rtsLY * 0.92 };
-    if (i > month) return { ...base, rtdR: 0, rtsR: 0 };
-    if (i === month && frac < 1) {
-      if (a) return { ...base, rtdT: base.rtdT * frac, rtsT: base.rtsT * frac };
-      return { rtdT: base.rtdT * frac, rtsT: base.rtsT * frac, rtdR: base.rtdR * frac, rtsR: base.rtsR * frac, rtdLY: base.rtdLY * frac, rtsLY: base.rtsLY * frac };
-    }
-    return base;
-  }), [year, month, frac, effTargets, agg]);
+  const yd = useMemo(() => buildYd(agg?.M, effTargets, year, month, frac), [year, month, frac, effTargets, agg]);
+  const adj = targetAdj / 100;
 
-  const rows = useMemo(() => monthly.map((m) => {
-    const d = yd[monthly.indexOf(m)]!;
+  const rows = useMemo(() => monthly.map((m, i) => {
+    const d = yd[i]!;
     const t = cat === "rtd" ? d.rtdT : cat === "rts" ? d.rtsT : d.rtdT + d.rtsT;
     const r = cat === "rtd" ? d.rtdR : cat === "rts" ? d.rtsR : d.rtdR + d.rtsR;
-    const target = t * factor * (targetAdj / 100), real = r * factor;
+    const target = t * factor * adj, real = r * factor;
     return { month: m.month, target, real: real || null, ach: real && target ? +(real / target * 100).toFixed(1) : null };
-  }), [factor, cat, targetAdj, yd]);
+  }), [factor, cat, adj, yd]);
 
+  // Per-salesman series with the same rules as the depot: own target if filled, else the baseline share
+  const repRows = useMemo<RepRow[]>(() => reps.filter((r) => selected.includes(r.id) && (channel === "All" || r.channel === channel)).map((r) => {
+    const w = r.weight / TOTAL_WEIGHT, own = scoped[r.id], has = !!own && own.some((t) => t.rtd || t.rts);
+    const k = agg ? 1 : w; // example data: the depot series times the salesman's share
+    const tg = targets.map((t, i) => { const o = has ? own![i]! : { rtd: t.rtd * w, rts: t.rts * w }; return { rtd: o.rtd / k, rts: o.rts / k }; });
+    const y = buildYd(agg ? agg.S[r.id] ?? zeroMA() : undefined, tg, year, month, frac);
+    const s = sumSpan(y, month, span, cat), pick = (a: number, b: number) => (cat === "rtd" ? a : cat === "rts" ? b : a + b);
+    return {
+      id: r.id, name: r.name, badge: r.badge, channel: r.channel, real: s.real * k, target: s.target * k * adj, ly: s.ly * k,
+      months: y.slice(0, month + 1).map((d, i) => ({ month: MONTHS[i]!, target: pick(d.rtdT, d.rtsT) * k * adj, real: pick(d.rtdR, d.rtsR) * k })),
+    };
+  }), [reps, selected, channel, scoped, targets, agg, year, month, frac, span, cat, adj]);
+  const channelRows = useMemo<ChannelRow[]>(() => CHANNELS.map((c) => { const l = repRows.filter((r) => r.channel === c); return { name: c, real: l.reduce((a, r) => a + r.real, 0), target: l.reduce((a, r) => a + r.target, 0), n: l.length }; }).filter((c) => c.n), [repRows]);
+
+  const tot = sumSpan(yd, month, span, cat), all = sumSpan(yd, month, span, "all");
+  const real = tot.real * factor, target = tot.target * factor * adj, ly = tot.ly * factor;
+  const ach = target > 0 ? real / target : null, gap = real - target, growth = ly > 0 ? real / ly - 1 : null;
+  const rtdShare = all.real ? all.rtd / all.real : 0;
+  // scaling vs reference (Jul 2026 MTD / YTD) for the example brand & pareto data
   const cm = yd[month]!;
-  const real = (cm.rtdR + cm.rtsR) * factor;
-  const target = (cm.rtdT + cm.rtsT) * factor * (targetAdj / 100) || 1;
-  const ly = (cm.rtdLY + cm.rtsLY) * factor;
-  const gap = real - target, growth = ly ? real / ly - 1 : 0;
-  const rtdShare = real ? cm.rtdR * factor / real : 0;
-  // scaling vs reference (Jul 2026 MTD / YTD) for brand & pareto mock data
   const refM = monthly[CLOSED_MONTHS - 1]!.rtdReal + monthly[CLOSED_MONTHS - 1]!.rtsReal;
   const refY = monthly.slice(0, CLOSED_MONTHS).reduce((a, m) => a + m.rtdReal + m.rtsReal, 0);
   const mScale = (cm.rtdR + cm.rtsR) / refM;
   const yScale = yd.reduce((a, d) => a + d.rtdR + d.rtsR, 0) / refY;
   const perLabel = `${MONTHS_ID[month]} ${year}`;
+  const spanLabel = span === "mtd" ? `MTD ${perLabel} (s/d ${cutLabel})` : span === "ytd" ? `YTD Jan–${MONTHS[month]} ${year} (s/d ${cutLabel})` : `Full Year ${year} · realisasi s/d ${cutLabel}`;
+  const sample = !agg, bp: Period = span === "mtd" ? "mtd" : "ytd";
+  const packArgs = { factor: agg ? 1 : factor, mScale: agg ? 1 : mScale, yScale: agg ? 1 : yScale };
+  const pack = calcPack(agg?.pack ?? PACKAGING, bp, packArgs.factor, packArgs.mScale, packArgs.yScale);
+  const outlets: Outlet[] = agg ? agg.outlets : OUTLETS.map((o) => ({ name: o.name, channel: o.channel, value: o.value * factor * yScale }));
+  const outletTotal = agg ? agg.ytdTotal || 1 : (OUTLETS.reduce((a, o) => a + o.value, 0) / 0.62) * factor * yScale || 1;
 
   const insights = buildInsights({
-    real, target: target > 1 ? target : 0, ly, rtd: cm.rtdR * factor, period: `${perLabel} (s/d ${cutLabel})`, prevYear: year - 1, fmt,
-    outlets: agg ? agg.outlets : OUTLETS.map((o) => ({ name: o.name, value: o.value * factor * yScale })),
+    real: all.real * factor, target: all.target * factor * adj, ly: all.ly * factor, rtd: all.rtd * factor, period: spanLabel, prevYear: year - 1, fmt,
+    outlets: outlets.map((o) => ({ name: o.name, value: o.value })),
   });
-  const SLIDES = ["Performance", "Brand & Packaging", "Pareto", "Stok & DOI"];
-  const slide = view === "stock" ? 3 : tab;
-  const goSlide = (i: number) => { const k = (i + 4) % 4; if (k === 3) setView("stock"); else { setView("exec"); setTab(k); } };
-  const resetFilters = () => { setChannel("All"); setSelected(reps.map((r) => r.id)); setYear(2026); setMonth(9); setCutoff("daily"); setCat("all"); setSearch(""); };
-  // Presentation mode: arrow keys move between slides, Esc exits
-  useEffect(() => {
-    if (!present || settingsOpen) return;
-    const h = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && /INPUT|SELECT|TEXTAREA/.test(t.tagName)) return;
-      if (e.key === "Escape") setPresent(false);
-      if (e.key === "ArrowRight") goSlide(slide + 1);
-      if (e.key === "ArrowLeft") goSlide(slide - 1);
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [present, settingsOpen, slide]);
+
+  // Stock health from the same per-SKU figures as the stock table (3-month demand basis)
+  const demand = useMemo(() => (dms ? skuDemand(stock ?? MOCK_STOCK, dms) : { avg: MOCK_AVG, merged: {} as Record<string, string> }), [dms, stock]);
+  const stk = useMemo(() => stockSummary(calcStock(stock ?? MOCK_STOCK, demand.avg, demand.merged, "a3", stockInputs.bdp, stockInputs.prices)), [stock, demand, stockInputs.bdp, stockInputs.prices]);
+  const alerts = buildAlerts({
+    sample, stockSample: !stock, period: spanLabel, prevYear: year - 1, fmt, real, target, ly,
+    reps: repRows.map((r) => ({ name: r.name, real: r.real, target: r.target })), missingTarget: year === 2026 ? missingTarget : [],
+    critical: stk.critical, criticalN: stk.criticalN, overN: stk.overN, overValue: stk.overValue,
+    packs: pack.rows.map((p) => ({ cat: p.cat, gwt: p.gwt, ly: p.lyv })), outlets,
+  });
+  const highAlerts = alerts.filter((a) => a.priority === "tinggi").length;
+
+  const isDefault = { channel: channel === "All", reps: selected.length === reps.length, year: year === 2026, month: month === 9, cutoff: cutoff === "daily", cat: cat === "all", span: span === "mtd" };
+  const activeFilters = Object.values(isDefault).filter((x) => !x).length;
+  const filterChips = [spanLabel, channel === "All" ? "Semua channel" : `Channel ${channel}`, selected.length === reps.length ? "Semua salesman" : `${selected.length} salesman`, cat === "all" ? "RTD + RTS" : cat.toUpperCase()];
+  const resetFilters = () => { setChannel("All"); setSelected(reps.map((r) => r.id)); setYear(2026); setMonth(9); setCutoff("daily"); setCat("all"); setSpan("mtd"); setSearch(""); };
+
   // Print: lay the page out at A4-landscape width first so charts redraw to fit, then open the print dialog
   useEffect(() => {
     if (!printing) return;
@@ -263,233 +332,274 @@ function Dashboard() {
     const t = setTimeout(() => window.print(), 500);
     return () => { clearTimeout(t); window.removeEventListener("afterprint", done); };
   }, [printing]);
-  const lean = present || printing;
-  const heroPill = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-primary-foreground/15 px-3 py-1.5 text-xs font-semibold";
-  const heroBtn = "inline-flex h-9 items-center gap-2 rounded-full border border-primary-foreground/30 px-3.5 text-sm font-semibold transition-colors hover:bg-primary-foreground/15";
-  const sel = "h-9 rounded-full border border-border bg-card px-3 text-xs font-semibold text-foreground";
+
+  const lastTx = agg?.last ? `${agg.last % 100} ${MONTHS[Math.floor(agg.last / 100) - 1]} ${year}` : "";
+  const fresh: { tone: Tone; text: string } = sample ? { tone: "warn", text: "Data contoh" } : lastTx ? { tone: "good", text: `Transaksi s/d ${lastTx}` } : { tone: "warn", text: `Belum ada transaksi ${year}` };
+  const when = (i: number) => (meta[i] ? `Sync ${stamp(meta[i]!.at)}` : "Belum pernah sync");
+  const salesStatus = (i: number): SourceStatus => {
+    const part = dmsParts[i], m = syncMsg[i] ?? "", sum = !!part?.[0]?.only;
+    const base = { name: SOURCE_NAMES[i]!, at: when(i), count: part ? `${part.length.toLocaleString("id-ID")} baris` : "–" };
+    if (m.startsWith("✗")) return { ...base, tone: "bad", status: "Gagal dimuat", note: m.slice(2) };
+    if (m === "Sinkronisasi...") return { ...base, tone: "info", status: "Sedang dimuat", note: "Membaca sumber…" };
+    if (part && !sum) return { ...base, tone: "good", status: "Terverifikasi", note: sheets[i] ? "Dari Google Sheets" : "Dari file CSV yang diunggah" };
+    if (part) return { ...base, tone: "warn", status: "Ringkasan tersimpan", note: "Angka per hari dan outlet dari sinkronisasi sebelumnya (semua tahun); rincian SKU perlu Sync ulang." };
+    return { ...base, tone: dms ? "info" : "warn", status: dms ? "Kosong" : "Belum terhubung", note: dms ? "Tidak ada sumber untuk slot ini." : "Dasbor memakai data contoh sampai sumber dihubungkan." };
+  };
+  const targetIsDefault = !Object.keys(scoped).length && targets.every((t, i) => t.rtd === monthly[i]!.rtdTarget && t.rts === monthly[i]!.rtsTarget);
+  const sources: SourceStatus[] = [
+    salesStatus(0), salesStatus(1),
+    (syncMsg[2] ?? "").startsWith("✗") ? { name: SOURCE_NAMES[2]!, tone: "bad", status: "Gagal dimuat", count: "–", at: when(2), note: syncMsg[2]!.slice(2) }
+      : targetIsDefault ? { name: SOURCE_NAMES[2]!, tone: "warn", status: "Angka bawaan (contoh)", count: "–", at: when(2), note: "Target belum diisi atau di-sync." }
+      : { name: SOURCE_NAMES[2]!, tone: "good", status: "Tersimpan", count: `${Object.keys(scoped).length} salesman + Total Depo`, at: when(2), note: targetMode === "link" ? "Dari sheet target" : "Input manual" },
+    (syncMsg[3] ?? "").startsWith("✗") ? { name: SOURCE_NAMES[3]!, tone: "bad", status: "Gagal dimuat", count: "–", at: when(3), note: syncMsg[3]!.slice(2) }
+      : stock ? { name: SOURCE_NAMES[3]!, tone: "good", status: "Terverifikasi", count: `${stock.length} SKU`, at: when(3), note: "File stok DMS" }
+      : { name: SOURCE_NAMES[3]!, tone: "warn", status: "Belum terhubung", count: "–", at: when(3), note: "Halaman stok memakai data contoh." },
+  ];
+
+  const snapshot = (c: { title: string; slides: SlideId[]; anim: boolean }): Snapshot => ({
+    at: new Date().toISOString(), ...c, role, period: spanLabel, filters: filterChips.slice(1), sample, stockSample: !stock, year,
+    kpi: { real, target, ly, ach, growth, rtdShare },
+    months: rows, reps: repRows, channels: channelRows,
+    packs: pack.rows.map((p) => ({ cat: p.cat, val: p.val, gwt: p.gwt, ly: p.lyv })),
+    outlets: outlets.map((o) => ({ name: o.name, channel: o.channel ?? "", value: o.value })), outletTotal,
+    stock: stk, alerts, insights,
+  });
+
+  const nav = NAV.find((n) => n.id === mod)!;
+  const notesFor: string[] = [];
+  if (year !== 2026 && ["overview", "sales"].includes(mod)) notesFor.push(`Target ${year} tidak tersedia: pembanding memakai realisasi ${year - 1} + 5%.`);
+  if (mod === "outlet") { notesFor.push("Angka outlet selalu kumulatif tahun berjalan s/d cut-off, bukan hanya bulan ini."); if (cat !== "all") notesFor.push("Filter RTD / RTS tidak mempersempit data outlet."); }
+  if (mod === "brand") { if (span === "fy") notesFor.push("Full Year ditampilkan sebagai YTD pada tabel kemasan."); if (cat !== "all") notesFor.push("Filter RTD / RTS tidak mempersempit tabel kemasan; RTS tampil sebagai satu kategori."); }
+  if (mod === "stock") notesFor.push("Stok adalah posisi gudang saat ini dan tidak mengikuti filter periode, channel, atau salesman.");
+  if (sample && ["overview", "sales", "outlet", "brand"].includes(mod)) notesFor.push("Angka penjualan masih data contoh. Hubungkan sumber di Data Center.");
+
+  const sel = "h-9 rounded-md border border-border bg-card px-2.5 text-xs font-semibold text-foreground";
+  const catSeg = <Seg label="Kategori" value={cat} onChange={setCat} options={CATS} />;
+  const filters = (
+    <>
+      <Seg label="Periode" value={span} onChange={setSpan} options={SPANS} />
+      <select aria-label="Filter Tahun" value={year} onChange={(e) => setYear(+e.target.value)} className={sel}>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</select>
+      <select aria-label="Filter Bulan" value={month} onChange={(e) => setMonth(+e.target.value)} className={sel}>{MONTHS_ID.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
+      <Seg label="Cut-off" value={cutoff} onChange={setCutoff} options={[["full", "Akhir bulan"], ["daily", "Cut-off harian"]] as const} />
+      {cutoff === "daily" && <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">Tanggal<input aria-label="Tanggal cut-off" type="number" min={1} max={days} value={cutDay} onChange={(e) => setToday(Math.max(1, Math.min(days, Number(e.target.value) || 1)))} className={cn(sel, "w-16 tabular-nums")} /></label>}
+      <Seg label="Channel" value={channel} onChange={pickChannel} options={(["All", ...CHANNELS] as const).map((c) => [c, c === "All" ? "Semua" : c] as const)} />
+      <RepPicker reps={reps} selected={selected} setSelected={setSelected} />
+      {catSeg}
+    </>
+  );
+  const resetBtn = <button type="button" onClick={resetFilters} disabled={!activeFilters} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold text-muted-foreground hover:text-primary disabled:opacity-40"><RotateCcw className="h-3.5 w-3.5" aria-hidden />Reset filter</button>;
+
+  // ---- Executive Overview blocks, ordered per management perspective
+  const ranked = [...repRows].sort((a, b) => (b.target > 0 ? b.real / b.target : -1) - (a.target > 0 ? a.real / a.target : -1));
+  const more = (m: ModId, l: string) => <button type="button" onClick={() => setMod(m)} className="text-xs font-semibold text-primary hover:underline">{l}</button>;
+  const health: [string, Tone, string][] = [
+    ["Target", ach == null ? "info" : ach >= 1 ? "good" : "bad", ach == null ? "Target belum diisi" : ach >= 1 ? `Tercapai ${pct(ach)}` : `Di bawah target (${pct(ach)})`],
+    ["Pertumbuhan", growth == null ? "info" : growth >= 0 ? "good" : "bad", growth == null ? `Pembanding ${year - 1} belum ada` : `${growth >= 0 ? "Tumbuh" : "Turun"} ${pct(Math.abs(growth))} vs ${year - 1}`],
+    ["Stok", !stock ? "info" : stk.criticalN ? "bad" : "good", !stock ? "Data stok contoh" : stk.criticalN ? `${stk.criticalN} SKU kritis` : "Tidak ada SKU kritis"],
+    ["Data", fresh.tone, fresh.text],
+  ];
+  const blocks: Record<string, React.ReactNode> = {
+    health: (
+      <Panel key="health" title="Kesehatan bisnis" note="Empat indikator dari angka pada filter aktif">
+        <ul className="divide-y divide-border">{health.map(([k, tone, text]) => <li key={k} className="flex items-center justify-between gap-3 py-2.5 first:pt-0"><span className="text-sm font-medium">{k}</span><StatusTag tone={tone}>{text}</StatusTag></li>)}</ul>
+        <div className="mt-4 border-t border-border pt-4">
+          <div className="flex justify-between text-xs font-semibold"><span>RTD {pct(rtdShare)}</span><span>RTS {pct(1 - rtdShare)}</span></div>
+          <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-gold"><div className="bg-primary" style={{ width: `${rtdShare * 100}%` }} /></div>
+        </div>
+      </Panel>
+    ),
+    insights: (
+      <Panel key="insights" title="Sorotan manajemen" note="Ditulis otomatis dari angka pada filter aktif">
+        <ul className="space-y-2.5">{insights.map((x) => <li key={x.text} className="text-sm leading-relaxed"><StatusTag tone={x.tone === "good" ? "good" : x.tone === "bad" ? "bad" : "info"} className="mr-1.5 align-middle">{x.tone === "good" ? "Baik" : x.tone === "bad" ? "Perhatian" : "Info"}</StatusTag>{x.text}</li>)}</ul>
+      </Panel>
+    ),
+    trend: <Panel key="trend" className="lg:col-span-2" title="Target vs realisasi per bulan" note={`Tahun ${year} · sesuai salesman dan channel yang dipilih`} action={catSeg}><TrendChart rows={rows} /></Panel>,
+    detail: (
+      <Accordion key="detail" type="single" collapsible className="glass-card px-4 sm:px-5 lg:col-span-2">
+        <AccordionItem value="t" className="border-0">
+          <AccordionTrigger className="hover:no-underline"><span className="flex items-center gap-2 font-display text-base font-semibold"><Table2 className="h-4 w-4 text-primary" aria-hidden />Lihat Tabel Data Rinci (RTD & RTS)</span></AccordionTrigger>
+          <AccordionContent><DetailTable yd={yd} month={month} factor={factor} adj={adj} /></AccordionContent>
+        </AccordionItem>
+      </Accordion>
+    ),
+    ranking: <Panel key="ranking" flush className="lg:col-span-2" title="Ranking salesman" note={`Target vs realisasi · ${spanLabel}`} action={more("sales", "Buka Sales Performance")}><RankList rows={ranked} /></Panel>,
+    channel: <Panel key="channel" flush title="Channel" note="Kontribusi dan pencapaian" action={more("sales", "Rincian")}><ChannelTable rows={channelRows} /></Panel>,
+    packs: (
+      <Panel key="packs" flush title="Kemasan" note={bp === "mtd" ? "Share nilai bulan berjalan" : "Share nilai YTD"} action={more("brand", "Rincian")}>
+        <ul className="divide-y divide-border">{[...pack.rows].sort((a, b) => b.val - a.val).map((p) => (
+          <li key={p.cat} className="grid grid-cols-[3.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 sm:px-5"><span className="text-sm font-semibold">{p.cat}</span><span className="block h-1.5 rounded-full bg-surface"><span className="block h-full rounded-full bg-primary" style={{ width: `${(p.val / pack.total) * 100}%` }} /></span>
+            <span className="text-right text-xs tabular-nums">{pct(p.val / pack.total)}{p.lyv > 0 && <StatusTag tone={p.gwt >= 0 ? "good" : "bad"} className="ml-2">{signed(p.gwt)}</StatusTag>}</span></li>
+        ))}</ul>
+      </Panel>
+    ),
+    alerts: <Panel key="alerts" flush title="Perlu tindakan" note="Prioritas tertinggi lebih dulu" action={more("alerts", `Semua alert (${alerts.length})`)}>{alerts.length ? <div className="divide-y divide-border">{alerts.slice(0, 3).map((a) => <AlertCard key={a.id} a={a} go={setMod} compact />)}</div> : <Empty>Tidak ada alert pada filter ini.</Empty>}</Panel>,
+    stockCritical: (
+      <Panel key="stockCritical" flush title="Stok paling mendesak" note={stock ? "DOI terendah, basis AVG 3 bulan" : "Data stok contoh"} action={more("stock", "Buka stok")}>
+        {stk.critical.length ? <ul className="divide-y divide-border">{stk.critical.slice(0, 5).map((s) => <li key={s.code} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 sm:px-5"><span className="min-w-0"><span className="block truncate text-sm font-medium">{s.name}</span><span className="font-mono text-[11px] text-muted-foreground">{s.code}</span></span><StatusTag tone="bad">{s.doi.toFixed(1)} hari</StatusTag></li>)}</ul> : <Empty>Tidak ada SKU dengan DOI di bawah 15 hari.</Empty>}
+      </Panel>
+    ),
+    outlets: (
+      <Panel key="outlets" flush className="lg:col-span-2" title="Outlet teratas" note="Kumulatif tahun berjalan s/d cut-off" action={more("outlet", "Buka Pareto")}>
+        <ul className="divide-y divide-border">{outlets.slice(0, 5).map((o, i) => <li key={o.name} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 sm:px-5"><span className="font-display text-sm text-muted-foreground">{String(i + 1).padStart(2, "0")}</span><span className="truncate text-sm font-medium">{o.name}</span><span className="text-right text-sm tabular-nums">{fmt(o.value)}<span className="ml-2 text-xs text-muted-foreground">{pct(o.value / outletTotal)}</span></span></li>)}</ul>
+      </Panel>
+    ),
+  };
+  const ORDER: Record<Role, string[]> = { sm: ["health", "insights", "trend", "packs", "alerts", "detail"], asm: ["ranking", "channel", "packs", "trend", "detail"], spv: ["alerts", "stockCritical", "ranking", "outlets"] };
+  const exportName = (s: string) => `sosro-dcc-${s}-${year}-${String(month + 1).padStart(2, "0")}.csv`;
 
   return (
     <div className={cn("flex min-h-screen bg-background text-foreground", printing && "w-[277mm]")}>
-      {!lean && (
-        <aside className="sticky top-0 hidden h-screen w-20 flex-col items-center gap-3 border-r border-sidebar-border bg-sidebar py-6 print:hidden! md:flex">
-          <div className="mb-6 grid h-11 w-11 place-items-center rounded-2xl bg-primary text-primary-foreground"><Activity className="h-5 w-5" /></div>
-          {([["exec", LayoutDashboard, "Executive Dashboard"], ["stock", Warehouse, "Monitoring Stok & DOI Depo"]] as const).map(([v, I, l]) => (
-            <button key={v} onClick={() => setView(v)} aria-label={l} title={l}
-              className={cn("grid h-11 w-11 place-items-center rounded-2xl transition-colors", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")}>
-              <I className="h-5 w-5" />
-            </button>
-          ))}
-          <button onClick={() => setSettingsOpen(true)} aria-label="Data & Target Settings" title="Data & Target Settings" className="grid h-11 w-11 place-items-center rounded-2xl text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"><Settings className="h-5 w-5" /></button>
-        </aside>
-      )}
-
-      <div className="flex-1 min-w-0">
-        <main className="space-y-4 p-3 pb-28 print:p-0 sm:p-5 md:space-y-5 md:pb-8 lg:p-7">
-          <header className="rounded-3xl bg-linear-to-r from-hero-from to-hero-to p-5 text-primary-foreground shadow-elevated print:hidden sm:p-6 lg:p-7">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
-              <div className="min-w-0 flex-1 basis-72">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-primary-foreground/70">Executive Monitoring · Laporan Bulanan</p>
-                <h1 className="mt-1 font-display text-2xl font-bold leading-tight sm:text-3xl lg:text-4xl">Sosro Distribution Command Center</h1>
-                <p className="mt-1.5 text-sm text-primary-foreground/80">{perLabel} · {channel === "All" ? "Semua Channel" : channel} · {selected.length} salesman</p>
-              </div>
-              <div className="flex flex-col gap-2.5 md:items-end">
-                <div className="flex flex-wrap gap-2 md:justify-end">
-                  <span className={heroPill}><Database className="h-3.5 w-3.5" />{dms ? `${dms.length.toLocaleString("id-ID")} baris data DMS` : "Data contoh (sheet belum terhubung)"}</span>
-                  <span className={heroPill}><CalendarDays className="h-3.5 w-3.5" />Cut-off per: {cutLabel}</span>
-                </div>
-                <div className="flex flex-wrap gap-2 md:justify-end">
-                  <button onClick={() => setPresent(!present)} aria-pressed={present} className={cn(heroBtn, present && "bg-primary-foreground text-primary hover:bg-primary-foreground")}>
-                    {present ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}{present ? "Keluar Presentasi" : "Mode Presentasi"}
-                  </button>
-                  <button onClick={() => setPrinting(true)} className={heroBtn}><Printer className="h-4 w-4" />Cetak / PDF</button>
-                  <SettingsModal open={settingsOpen} setOpen={setSettingsOpen} targetAdj={targetAdj} setTargetAdj={setTargetAdj} targets={targets} setTargets={setTargets} scoped={scoped} setScoped={setScoped} reps={reps} mode={targetMode} setMode={setTargetMode} sheets={sheets} setSheets={setSheets} onSync={loadSheet} syncMsg={syncMsg} />
-                </div>
-              </div>
+      {!printing && <Sidebar mod={mod} setMod={setMod} alertCount={highAlerts} />}
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm print:hidden">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
+            <div className="min-w-0">
+              <p className="truncate text-[10px] font-semibold uppercase tracking-[0.2em] text-accent-gold">SOSRO DCC · {ROLES[role].label} · {ROLES[role].tag}</p>
+              <h1 className="truncate font-display text-xl font-semibold leading-tight sm:text-2xl">{nav.label}</h1>
+              <p className="truncate text-xs text-muted-foreground">{nav.sub}</p>
             </div>
-          </header>
-          <div className="hidden border-b border-border pb-2 print:block">
-            <h1 className="font-display text-xl font-bold text-primary">Sosro Distribution Command Center</h1>
-            <p className="text-xs text-muted-foreground">{perLabel} · Cut-off per: {cutLabel} · {channel === "All" ? "Semua Channel" : channel} · {selected.length} salesman</p>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button type="button" onClick={() => setMod("data")} title="Buka Data Center" className="hidden min-h-9 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 lg:inline-flex"><CalendarClock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden /><StatusTag tone={fresh.tone}>{fresh.text}</StatusTag></button>
+              <label className="hidden items-center sm:flex"><span className="sr-only">Sudut pandang</span>
+                <select aria-label="Sudut pandang" value={role} onChange={(e) => setRole(e.target.value as Role)} className={sel}>{(Object.keys(ROLES) as Role[]).map((r) => <option key={r} value={r}>{ROLES[r].label}</option>)}</select></label>
+              <Popover>
+                <PopoverTrigger aria-label={`Notifikasi: ${highAlerts} prioritas tinggi`} className="relative grid h-9 w-9 place-items-center rounded-md border border-border bg-card hover:border-primary"><Bell className="h-4 w-4" aria-hidden />{highAlerts > 0 && <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-bold text-destructive-foreground">{highAlerts}</span>}</PopoverTrigger>
+                <PopoverContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-0">
+                  <p className="border-b border-border px-4 py-2.5 font-display text-sm font-semibold">Notifikasi</p>
+                  {alerts.length ? <ul className="max-h-80 divide-y divide-border overflow-y-auto">{alerts.slice(0, 5).map((a) => <li key={a.id}><button type="button" onClick={() => setMod("alerts")} className="block w-full px-4 py-2.5 text-left hover:bg-surface"><StatusTag tone={a.priority === "tinggi" ? "bad" : a.priority === "sedang" ? "warn" : "good"}>{a.priority === "rendah" ? "Informasi" : `Prioritas ${a.priority}`}</StatusTag><span className="mt-0.5 block text-sm font-medium">{a.title}</span></button></li>)}</ul> : <Empty>Tidak ada notifikasi.</Empty>}
+                </PopoverContent>
+              </Popover>
+              <button type="button" onClick={() => setPrepOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90"><PresentationIcon className="h-4 w-4" aria-hidden /><span className="sr-only sm:not-sr-only">Presentation Mode</span></button>
+            </div>
           </div>
+          <div className="flex items-center gap-2 border-t border-border px-4 py-2 sm:px-6 lg:px-8">
+            <div role="region" aria-label="Filter Laporan" className="hidden flex-1 flex-wrap items-center gap-2 lg:flex">{filters}{resetBtn}</div>
+            <button type="button" onClick={() => setFilterOpen(true)} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-semibold lg:hidden"><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />Filter{activeFilters > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">{activeFilters}</span>}</button>
+            <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground lg:hidden">{filterChips.join(" · ")}</p>
+          </div>
+        </header>
+        <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
+          <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto rounded-t-xl">
+            <SheetHeader className="text-left"><SheetTitle className="font-display">Filter laporan</SheetTitle><SheetDescription>Berlaku untuk semua modul dan Mode Presentasi.</SheetDescription></SheetHeader>
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">{filters}</div>
+            <label className="mt-4 flex items-center justify-between gap-3 text-xs font-semibold text-muted-foreground sm:hidden">Sudut pandang
+              <select aria-label="Sudut pandang (filter)" value={role} onChange={(e) => setRole(e.target.value as Role)} className={sel}>{(Object.keys(ROLES) as Role[]).map((r) => <option key={r} value={r}>{ROLES[r].label}</option>)}</select></label>
+            <div className="mt-4 flex items-center justify-between border-t border-border pt-3">{resetBtn}<button type="button" onClick={() => setFilterOpen(false)} className="inline-flex min-h-10 items-center rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground">Terapkan</button></div>
+          </SheetContent>
+        </Sheet>
 
-          {!lean && (
-            <section aria-label="Filter Laporan" className="glass-card space-y-3 p-4 print:hidden sm:px-5">
-              <div className="flex items-center justify-between gap-3">
-                <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-muted-foreground"><SlidersHorizontal className="h-4 w-4 text-primary" />Filter Laporan</p>
-                <button onClick={resetFilters} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:border-primary hover:text-primary"><RotateCcw className="h-3.5 w-3.5" />Reset Filter</button>
-              </div>
-              <div className="relative md:hidden">
-                <Search className="absolute left-4 top-3 h-4 w-4 text-muted-foreground" />
-                <input value={search} onChange={(e) => { setSearch(e.target.value); if (e.target.value && view === "exec" && tab !== 2) setView("stock"); }} placeholder="Cari produk, salesman, outlet..."
-                  className="h-10 w-full rounded-full border border-border bg-card pl-10 pr-4 text-sm outline-hidden placeholder:text-muted-foreground focus:border-primary" />
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="no-scrollbar flex max-w-full overflow-x-auto rounded-full border border-border bg-surface p-1">
-                  {(["All", ...CHANNELS] as const).map((c) => (
-                    <button key={c} onClick={() => pickChannel(c)}
-                      className={cn("shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors", channel === c ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{c}</button>
-                  ))}
-                </div>
-                <RepPicker reps={reps} selected={selected} setSelected={setSelected} />
-                <select aria-label="Filter Tahun" value={year} onChange={(e) => setYear(+e.target.value)} className={sel}>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</select>
-                <select aria-label="Filter Bulan" value={month} onChange={(e) => setMonth(+e.target.value)} className={sel}>{MONTHS_ID.map((m, i) => <option key={m} value={i}>{m}</option>)}</select>
-                <div className="no-scrollbar flex max-w-full overflow-x-auto rounded-full border border-border bg-surface p-1">
-                  {([["full", "Akhir Bulan / Full Month"], ["daily", "Harian Berjalan / Cut-off Hari Ini"]] as const).map(([k, l]) => (
-                    <button key={k} onClick={() => setCutoff(k)} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold", cutoff === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{l}</button>
-                  ))}
-                </div>
-              </div>
-            </section>
+        <main className="space-y-4 p-4 pb-24 print:p-0 sm:p-6 md:pb-8 lg:p-8">
+          <div className="hidden border-b border-border pb-2 print:block">
+            <h1 className="font-display text-xl font-bold text-primary">SOSRO Distribution Command Center · {nav.label}</h1>
+            <p className="text-xs text-muted-foreground">{filterChips.join(" · ")}</p>
+          </div>
+          {notesFor.length > 0 && (
+            <ul className="space-y-1 rounded-md border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground print:hidden">
+              {notesFor.map((n) => <li key={n} className="flex gap-2"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-gold" aria-hidden />{n}</li>)}
+            </ul>
           )}
 
-          <nav aria-label="Slide presentasi" className="sticky top-2 z-30 hidden items-center gap-1.5 rounded-2xl border border-border bg-card/95 p-1.5 shadow-elevated backdrop-blur-md print:hidden! md:flex">
-            <button onClick={() => goSlide(slide - 1)} aria-label="Slide sebelumnya" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-surface hover:text-foreground"><ChevronLeft className="h-5 w-5" /></button>
-            <div className="grid min-w-0 flex-1 grid-cols-4 gap-1.5">
-              {SLIDES.map((t, i) => (
-                <button key={t} onClick={() => goSlide(i)} aria-current={slide === i ? "page" : undefined}
-                  className={cn("flex h-11 min-w-0 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors", slide === i ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-surface hover:text-foreground")}>
-                  <span className="font-display text-xs opacity-70">0{i + 1}</span><span className="truncate">{t}</span>
-                </button>
-              ))}
-            </div>
-            <button onClick={() => goSlide(slide + 1)} aria-label="Slide berikutnya" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-surface hover:text-foreground"><ChevronRight className="h-5 w-5" /></button>
-          </nav>
-
-          {view === "stock" && <StockMonitor cutoffLabel={cutLabel} stock={stock} dms={dms} search={search} />}
-          {view === "exec" && tab === 0 && (
+          {mod === "overview" && (
             <>
-              <SectionTitle n="01" title="Executive Performance & Gap Monitoring" sub={`${month >= 9 ? `Q3 Closed & MTD ${perLabel}` : `Periode: ${perLabel}`} (vs Baseline ${year - 1})`} />
               {year === 2026 && missingTarget.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-xs font-semibold text-warning">
-                  <Target className="h-4 w-4" />Target spesifik belum diisi ({missingTarget.join(", ")}) - menggunakan proporsi baseline atau isi di Pengaturan
-                  <button onClick={() => setSettingsOpen(true)} className="ml-auto rounded-full bg-warning px-3 py-0.5 text-[11px] font-bold text-background">Isi Target</button>
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-4 py-2.5 text-xs font-semibold text-warning">
+                  <Target className="h-4 w-4" aria-hidden />Target spesifik belum diisi ({missingTarget.join(", ")}) — memakai proporsi baseline
+                  <button onClick={() => setMod("target")} className="ml-auto rounded-md bg-warning px-3 py-1 text-[11px] font-bold text-background">Isi Target</button>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3 print:grid-cols-4 md:gap-4 xl:grid-cols-4">
-                <Kpi tone="bg-kpi-forest" icon={Target} label="Realisasi vs Target">
-                  <p className="mt-3 whitespace-nowrap font-display text-xl font-bold sm:text-3xl" title={rpFull(real)}>{fmt(real)}</p>
-                  <p className="whitespace-nowrap text-sm text-primary-foreground/80" title={rpFull(target)}>dari {fmt(target)}</p>
-                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-primary-foreground/25">
-                    <div className="h-full rounded-full bg-primary-foreground" style={{ width: `${Math.min(100, (real / target) * 100)}%` }} />
-                  </div>
-                  <p className="mt-2 text-xs font-bold">{pct(real / target)} Ach</p>
-                </Kpi>
-                <Kpi tone={gap < 0 ? "bg-kpi-deficit" : "bg-kpi-surplus"} icon={Wallet} label="Net Gap Value">
-                  <p className="mt-3 whitespace-nowrap font-display text-xl font-bold sm:text-3xl" title={rpFull(gap)}>{fmt(gap)}</p>
-                  <span className="mt-3 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-primary-foreground/20 px-2.5 py-1 text-xs font-bold">
-                    {gap < 0 ? <TrendingDown className="h-3.5 w-3.5" /> : <TrendingUp className="h-3.5 w-3.5" />}{gap < 0 ? "Defisit" : "Surplus"}
-                  </span>
-                </Kpi>
-                <Kpi tone="bg-kpi-teal" icon={growth < 0 ? TrendingDown : TrendingUp} label="Growth YoY (bulan)">
-                  <p className="mt-3 font-display text-xl font-bold sm:text-3xl">{growth >= 0 ? "▲ +" : "▼ "}{pct(growth)}</p>
-                  <p className="mt-1 whitespace-nowrap text-sm text-primary-foreground/80">{year} vs {year - 1} · {fmt(ly)} LY</p>
-                </Kpi>
-                <Kpi tone="bg-kpi-olive" icon={Scale} label="RTD vs RTS Share">
-                  <div className="mt-3 flex items-end justify-between font-display">
-                    <span className="text-xl font-bold sm:text-3xl">{Math.round(rtdShare * 100)}%</span>
-                    <span className="text-lg font-semibold text-primary-foreground/85 sm:text-xl">{100 - Math.round(rtdShare * 100)}%</span>
-                  </div>
-                  <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-primary-foreground/30">
-                    <div className="bg-primary-foreground" style={{ width: `${rtdShare * 100}%` }} />
-                  </div>
-                  <div className="mt-2 flex justify-between text-xs font-semibold text-primary-foreground/85"><span>RTD</span><span>RTS</span></div>
-                </Kpi>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{spanLabel}</p>
+              <div className="grid grid-cols-2 gap-3 print:grid-cols-4 lg:gap-4 xl:grid-cols-4">
+                <Stat label="Realisasi" value={fmt(real)} title={rpFull(real)} sub={target > 0 ? <span title={rpFull(target)}>dari target {fmt(target)}</span> : "target belum diisi"} tag={ach != null && <Meter value={ach} />} />
+                <Stat label="Pencapaian" value={ach == null ? "–" : pct(ach)} tag={ach == null ? <StatusTag tone="info">Target belum diisi</StatusTag> : <StatusTag tone={ach >= 1 ? "good" : "bad"}>{ach >= 1 ? "Di atas target" : "Di bawah target"}</StatusTag>} />
+                <Stat label="Net gap" value={target > 0 ? fmt(gap) : "–"} title={rpFull(gap)} tag={target > 0 && <StatusTag tone={gap >= 0 ? "good" : "bad"}>{gap >= 0 ? "Surplus" : "Defisit"}</StatusTag>} />
+                <Stat label={`Growth vs ${year - 1}`} value={growth == null ? "–" : signed(growth)} sub={ly > 0 ? `${fmt(ly)} periode sama` : "pembanding belum tersedia"} tag={growth != null && <StatusTag tone={growth >= 0 ? "good" : "bad"}>{growth >= 0 ? "Tumbuh" : "Turun"}</StatusTag>} />
               </div>
-
-              <section aria-label="Sorotan Otomatis" className="glass-card p-4 sm:p-5">
-                <div className="mb-3 flex items-center gap-2.5">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"><Sparkles className="h-4 w-4" /></span>
-                  <h3 className="min-w-0 font-display text-base font-semibold">Sorotan Otomatis (Auto-Insights)</h3>
-                  <span className="ml-auto hidden whitespace-nowrap text-xs text-muted-foreground sm:inline">Berdasarkan filter aktif</span>
-                </div>
-                <ul className="grid gap-2 lg:grid-cols-2">
-                  {insights.map((x) => (
-                    <li key={x.text} className="flex gap-2.5 rounded-xl bg-surface/70 px-3.5 py-2.5 text-sm leading-relaxed">
-                      <span className={cn("mt-2 h-2 w-2 shrink-0 rounded-full", x.tone === "good" ? "bg-success" : x.tone === "bad" ? "bg-danger" : "bg-chart-3")} />{x.text}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              <div className="glass-card p-5 hover:translate-y-0">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <CardHead icon={BarChart3} label="Monthly Performance · Target vs Realisasi" />
-                  <div className="flex rounded-full bg-surface p-1">
-                    {([["all", "Semua Kategori"], ["rtd", "RTD Only"], ["rts", "RTS Only"]] as const).map(([k, l]) => (
-                      <button key={k} onClick={() => setCat(k)} className={cn("rounded-full px-3 py-1.5 text-xs font-semibold", cat === k ? "bg-foreground text-background" : "text-muted-foreground")}>{l}</button>
-                    ))}
-                  </div>
-                </div>
-                <div className="h-80">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={rows} margin={{ left: 0, right: 0, top: 10 }}>
-                      <CartesianGrid stroke="var(--border)" vertical={false} />
-                      <XAxis dataKey="month" stroke="var(--muted-foreground)" tickLine={false} axisLine={false} fontSize={12} />
-                      <YAxis yAxisId="v" stroke="var(--muted-foreground)" tickLine={false} axisLine={false} fontSize={11} tickFormatter={(v) => (v >= 1e9 ? `${(v / 1e9).toFixed(1)} M` : `${Math.round(v / 1e6)} Jt`)} width={52} />
-                      <YAxis yAxisId="p" orientation="right" stroke="var(--muted-foreground)" tickLine={false} axisLine={false} fontSize={11} unit="%" width={44} domain={[0, 130]} />
-                      <Tooltip cursor={{ fill: "var(--surface)" }} contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 12 }}
-                        formatter={(v: number, n: string) => (n === "% Ach" ? `${v}%` : rpFull(v))} />
-                      <Legend wrapperStyle={{ fontSize: 12 }} />
-                      <Bar yAxisId="v" dataKey="target" name="Target" fill="var(--chart-2)" radius={[6, 6, 0, 0]} maxBarSize={22} />
-                      <Bar yAxisId="v" dataKey="real" name="Realisasi" fill="var(--chart-1)" radius={[6, 6, 0, 0]} maxBarSize={22} />
-                      <Line yAxisId="p" dataKey="ach" name="% Ach" stroke="var(--chart-4)" strokeWidth={2.5} dot={{ r: 4, fill: "var(--chart-4)" }} connectNulls={false} />
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              <Accordion type="single" collapsible className="glass-card px-5 hover:translate-y-0">
-                <AccordionItem value="t" className="border-0">
-                  <AccordionTrigger className="hover:no-underline"><span className="flex items-center gap-2 font-semibold"><Table2 className="h-4 w-4 text-primary" />Lihat Tabel Data Rinci (RTD & RTS)</span></AccordionTrigger>
-                  <AccordionContent><DetailTable yd={yd} month={month} factor={factor} adj={targetAdj / 100} /></AccordionContent>
-                </AccordionItem>
-              </Accordion>
+              <div className="grid gap-4 lg:grid-cols-2">{ORDER[role].map((k) => blocks[k])}</div>
             </>
           )}
 
-          {view === "exec" && tab === 1 && <BrandSlide period={period} setPeriod={setPeriod} factor={agg ? 1 : factor} mScale={agg ? 1 : mScale} yScale={agg ? 1 : yScale} perLabel={perLabel} pack={agg?.pack} />}
+          {mod === "sales" && <SalesModule reps={repRows} channels={channelRows} trend={rows} spanLabel={spanLabel} catSeg={catSeg} />}
 
-          {view === "exec" && tab === 2 && (
+          {mod === "outlet" && (
             <>
-              <SectionTitle n="03" title="Top 15 Pareto Outlet" sub={`Top 15 Pareto s/d ${perLabel}`} />
-              <div className="glass-card overflow-x-auto p-5 hover:translate-y-0">
-                <ParetoTable factor={factor * yScale} outlets={agg?.outlets} total={agg?.ytdTotal} search={search} />
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-4">
+                <Stat label="Top 5 outlet" value={pct(outlets.slice(0, 5).reduce((a, o) => a + o.value, 0) / outletTotal)} sub="dari realisasi" />
+                <Stat label="Top 15 outlet" value={pct(outlets.reduce((a, o) => a + o.value, 0) / outletTotal)} sub="dari realisasi" />
+                <div className="col-span-2 lg:col-span-1"><Stat label={`Turun vs ${year - 1}`} value={agg ? `${outlets.filter((o) => (o.ly ?? 0) > 0 && o.value < o.ly!).length} outlet` : "–"} sub={agg ? "dari 15 teratas yang punya angka tahun lalu" : "perlu data penjualan depo"} /></div>
               </div>
+              <Panel flush title="Top 15 Pareto Outlet" note={`Kumulatif s/d ${cutLabel} · A = masuk 80% kumulatif`}
+                action={<div className="relative w-full sm:w-64"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden /><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari outlet…" aria-label="Cari outlet" className="pl-8" /></div>}>
+                <div className="overflow-x-auto px-4 py-2 sm:px-5"><ParetoTable factor={factor * yScale} outlets={agg?.outlets} total={agg?.ytdTotal} search={search} prevYear={year - 1} /></div>
+              </Panel>
+              <Panel flush title="Segmentasi channel" note={`Kontribusi salesman per channel · ${spanLabel}`}><ChannelTable rows={channelRows} /></Panel>
             </>
+          )}
+
+          {mod === "brand" && <BrandSlide period={bp} {...packArgs} perLabel={perLabel} pack={agg?.pack} />}
+
+          {mod === "stock" && (
+            <>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+                {([["Kritis", stk.criticalN, "DOI < 15 hari", "bad"], ["Waspada", stk.watchN, "DOI 15–30 hari", "warn"], ["Aman", stk.safeN, "DOI 31–59 hari", "good"], ["Overstock", stk.overN, "DOI > 59 hari", "info"]] as const).map(([l, v, s, t]) => <Stat key={l} label={l} value={`${v} SKU`} tag={<StatusTag tone={t}>{s}</StatusTag>} />)}
+              </div>
+              <StockMonitor cutoffLabel={cutLabel} stock={stock} hasSales={!!dms} demand={demand} inputs={stockInputs} />
+            </>
+          )}
+
+          {mod === "alerts" && <AlertsModule alerts={alerts} go={setMod} />}
+
+          {mod === "report" && (
+            <ReportModule pages={NAV.filter((n) => ["overview", "sales", "outlet", "brand", "stock", "alerts"].includes(n.id)).map((n) => ({ id: n.id, label: n.label }))}
+              onPrint={(m) => { setMod(m); setPrinting(true); }}
+              exports={[
+                { label: "Kinerja bulanan", note: "Target, realisasi, % pencapaian per bulan", run: () => void downloadCsv(exportName("bulanan"), [["Bulan", "Target", "Realisasi", "% Ach"], ...rows.map((r) => [r.month, Math.round(r.target), r.real == null ? null : Math.round(r.real), r.ach])]) },
+                { label: "Kinerja salesman", note: spanLabel, run: () => void downloadCsv(exportName("salesman"), [["Salesman", "Channel", "Target", "Realisasi", "Gap", "% Ach", `Realisasi ${year - 1}`], ...repRows.map((r) => [r.name, r.channel, Math.round(r.target), Math.round(r.real), Math.round(r.real - r.target), r.target > 0 ? +(r.real / r.target * 100).toFixed(1) : null, Math.round(r.ly)])]) },
+                { label: "Outlet teratas", note: "15 outlet, kumulatif tahun berjalan", run: () => void downloadCsv(exportName("outlet"), [["Outlet", "Channel", "Realisasi", "Share %", `Realisasi ${year - 1}`], ...outlets.map((o) => [o.name, o.channel ?? "", Math.round(o.value), +(o.value / outletTotal * 100).toFixed(1), o.ly == null ? null : Math.round(o.ly)])]) },
+                { label: "Kemasan", note: bp === "mtd" ? "Bulan berjalan" : "YTD", run: () => void downloadCsv(exportName("kemasan"), [["Kategori", "Volume CTN", "Omset", "Kontribusi %", "% GWT"], ...pack.rows.map((p) => [p.cat, Math.round(p.vol), Math.round(p.val), +(p.val / pack.total * 100).toFixed(1), +(p.gwt * 100).toFixed(1)])]) },
+                { label: "Alert bisnis", note: `${alerts.length} alert pada filter aktif`, run: () => void downloadCsv(exportName("alert"), [["Prioritas", "Kejadian", "Mengapa penting", "Dampak", "Periode", "Tindakan"], ...alerts.map((a) => [a.priority, a.title, a.why, a.impact, a.period, a.action])]) },
+              ]} />
+          )}
+
+          {mod === "data" && (
+            <>
+              <DataStatus sources={sources} />
+              <Panel title="Hubungkan dan sinkronkan" note="Tempel link Google Sheets (dibagikan ke “siapa saja yang memiliki link”) atau unggah file.">
+                <SourcePanel only={[0, 1, 3]} targetAdj={targetAdj} setTargetAdj={setTargetAdj} targets={targets} setTargets={setTargets} scoped={scoped} setScoped={setScoped} reps={reps} mode={targetMode} setMode={setTargetMode} sheets={sheets} setSheets={setSheets} onSync={loadSheet} syncMsg={syncMsg} />
+              </Panel>
+            </>
+          )}
+
+          {mod === "target" && (
+            <Panel title="Target 2026 (RTD / RTS)" note="Rupiah penuh, apa adanya. Sync sheet mengganti seluruh target tersimpan.">
+              <div className="max-w-2xl"><SourcePanel only={[2]} targetAdj={targetAdj} setTargetAdj={setTargetAdj} targets={targets} setTargets={setTargets} scoped={scoped} setScoped={setScoped} reps={reps} mode={targetMode} setMode={setTargetMode} sheets={sheets} setSheets={setSheets} onSync={loadSheet} syncMsg={syncMsg} /></div>
+            </Panel>
+          )}
+
+          {mod === "settings" && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Panel title="Sudut pandang" note="Mengatur susunan Executive Overview dan slide presentasi.">
+                <div className="grid gap-2">
+                  {(Object.keys(ROLES) as Role[]).map((r) => (
+                    <button key={r} type="button" aria-pressed={role === r} onClick={() => setRole(r)} className={cn("rounded-md border px-4 py-3 text-left", role === r ? "border-primary bg-accent" : "border-border hover:border-primary/50")}>
+                      <span className="block text-sm font-semibold">{ROLES[r].label} <span className="font-normal text-muted-foreground">· {ROLES[r].tag}</span></span><span className="block text-xs text-muted-foreground">{ROLES[r].focus}</span>
+                    </button>
+                  ))}
+                </div>
+              </Panel>
+              <Panel title="Filter dan tampilan">
+                <p className="text-sm text-muted-foreground">Filter berlaku untuk semua modul dan tetap sama saat berpindah modul atau masuk Mode Presentasi.</p>
+                <ul className="mt-3 flex flex-wrap gap-1.5">{filterChips.map((f) => <li key={f} className="rounded-sm border border-border px-2 py-0.5 text-xs">{f}</li>)}</ul>
+                <div className="mt-3">{resetBtn}</div>
+              </Panel>
+            </div>
           )}
         </main>
       </div>
-      {/* SSR always renders this; md:hidden handles desktop */}
-      <nav className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-3xl border border-border bg-card/95 p-1.5 shadow-elevated backdrop-blur-xl print:hidden! md:hidden">
-        {([["Dashboard", LayoutDashboard, view === "exec" && tab === 0, () => { setView("exec"); setTab(0); }],
-          ["Brand", PieIcon, view === "exec" && tab === 1, () => { setView("exec"); setTab(1); }],
-          ["Pareto", TrendingUp, view === "exec" && tab === 2, () => { setView("exec"); setTab(2); }],
-          ["Stok Depo", Warehouse, view === "stock", () => setView("stock")],
-          ["Target", Settings, settingsOpen, () => setSettingsOpen(true)]] as const).map(([l, I, on, fn]) => (
-          <button key={l} onClick={fn} className={cn("flex flex-1 flex-col items-center gap-0.5 rounded-2xl py-2 text-[10px] font-semibold transition-colors", on ? "bg-primary text-primary-foreground shadow-md" : "text-muted-foreground")}>
-            <I className="h-5 w-5" />{l}
-          </button>
-        ))}
-      </nav>
-    </div>
-  );
-}
-
-function SectionTitle({ n, title, sub }: { n: string; title: string; sub: string }) {
-  return (
-    <div className="flex items-end gap-4">
-      <span className="font-display text-4xl font-semibold text-primary">{n}</span>
-      <div><h2 className="font-display text-xl font-semibold">{title}</h2><p className="text-sm text-muted-foreground">{sub}</p></div>
-    </div>
-  );
-}
-
-function Kpi({ tone, icon: I, label, children }: { tone: string; icon: typeof Target; label: string; children: ReactNode }) {
-  return (
-    <div className={cn("relative overflow-hidden rounded-2xl p-4 text-primary-foreground shadow-elevated sm:p-5", tone)}>
-      <span className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-primary-foreground/15 sm:right-4 sm:top-4 sm:h-12 sm:w-12"><I className="h-4 w-4 sm:h-6 sm:w-6" /></span>
-      <p className="pr-11 text-xs font-semibold uppercase tracking-wide text-primary-foreground/85 sm:pr-14">{label}</p>
-      {children}
+      <MobileNav mod={mod} setMod={setMod} alertCount={highAlerts} />
+      <PrepDialog open={prepOpen} onOpenChange={setPrepOpen} role={role}
+        info={{ period: spanLabel, filters: filterChips.slice(1), sources: sources.map((s) => `${s.name}: ${s.status}${s.count !== "–" ? ` · ${s.count}` : ""}`) }}
+        onStart={(c) => { setDeck(snapshot(c)); setPrepOpen(false); }} />
+      {deck && <Presentation snap={deck} onExit={() => setDeck(null)} onRebuild={() => setDeck(snapshot({ title: deck.title, slides: deck.slides, anim: deck.anim }))} />}
     </div>
   );
 }
@@ -497,8 +607,8 @@ function Kpi({ tone, icon: I, label, children }: { tone: string; icon: typeof Ta
 function CardHead({ icon: I, label }: { icon: typeof Target; label: string }) {
   return (
     <div className="flex items-center gap-2.5">
-      <span className="grid h-8 w-8 place-items-center rounded-xl bg-surface text-primary"><I className="h-4 w-4" /></span>
-      <span className="text-sm font-medium text-muted-foreground">{label}</span>
+      <I className="h-4 w-4 text-primary" aria-hidden />
+      <span className="font-display text-base font-semibold">{label}</span>
     </div>
   );
 }
@@ -553,11 +663,10 @@ function RepPicker({ reps, selected, setSelected }: { reps: Rep[]; selected: str
   );
 }
 
-type Tg = { rtd: number; rts: number }[];
 const SALES_CODE: Record<string, string> = { NANANG: "CCR0002", NOVITA: "SSMP004", "NKA SOS": "SSMP005", BACHTIAR: "SSMP001", EDY: "SSMP002" };
 const SALES_LABEL: Record<string, string> = { NANANG: "NANANG SOS", NOVITA: "NOVITA 8 OKT 24", "NKA SOS": "NKA SOS", BACHTIAR: "BAHTIAR SOS", EDY: "EDY YUNUS TGL2 NOV24" };
-function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTargets, scoped, setScoped, reps, mode, setMode, sheets, setSheets, onSync, syncMsg }: { open: boolean; setOpen: (b: boolean) => void; targetAdj: number; setTargetAdj: (n: number) => void; targets: Tg; setTargets: (t: Tg) => void; scoped: Record<string, Tg>; setScoped: (s: Record<string, Tg>) => void; reps: Rep[]; mode: "link" | "manual"; setMode: (m: "link" | "manual") => void; sheets: string[]; setSheets: (s: string[]) => void; onSync: (i: number, src: string | File) => void; syncMsg: string[] }) {
-  const resetTargets = () => { setTargets(monthly.map((m) => ({ rtd: m.rtdTarget, rts: m.rtsTarget }))); setScoped({}); setScope("ALL"); setTargetAdj(100); };
+function SourcePanel({ only, targetAdj, setTargetAdj, targets, setTargets, scoped, setScoped, reps, mode, setMode, sheets, setSheets, onSync, syncMsg }: { only: number[]; targetAdj: number; setTargetAdj: (n: number) => void; targets: Tg; setTargets: (t: Tg) => void; scoped: Record<string, Tg>; setScoped: (s: Record<string, Tg>) => void; reps: Rep[]; mode: "link" | "manual"; setMode: (m: "link" | "manual") => void; sheets: string[]; setSheets: (s: string[]) => void; onSync: (i: number, src: string | File) => void; syncMsg: string[] }) {
+  const resetTargets = () => { setTargets(DEFAULT_TARGETS()); setScoped({}); setScope("ALL"); setTargetAdj(100); };
   const slots = ["URL Google Sheets: Data Tahunan (2025 Baseline)", "URL Google Sheets: Data Realisasi Bulan Berjalan 2026", "Target 2026 (RTD / RTS)", "URL Google Sheets: Monitoring Stok & DOI Depo"];
   const [scope, setScope] = useState("ALL");
   const scopeRep = reps.find((r) => r.id === scope);
@@ -568,15 +677,9 @@ function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTar
     if (scope === "ALL") setTargets(next); else setScoped({ ...scoped, [scope]: next });
   };
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger className="inline-flex h-9 items-center gap-2 rounded-full bg-primary-foreground px-3.5 text-sm font-semibold text-primary transition-colors hover:bg-primary-foreground/90">
-        <Settings className="h-4 w-4" />Data & Target
-      </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-        <DialogHeader><DialogTitle>Data & Target Settings</DialogTitle><DialogDescription>Sinkronisasi Google Sheets dan input target manual.</DialogDescription></DialogHeader>
         <div className="space-y-3">
-          {slots.map((l, i) => (
-            <div key={l} className="space-y-2 rounded-xl border border-border bg-surface/50 p-3">
+          {slots.map((l, i) => !only.includes(i) ? null : (
+            <div key={l} className="space-y-2 rounded-md border border-border bg-surface/40 p-3 sm:p-4">
               <Label className="flex items-center gap-2"><span className="grid h-5 w-5 place-items-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">{i + 1}</span>{l}</Label>
               {i === 2 && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -591,7 +694,7 @@ function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTar
               {(i !== 2 || mode === "link") && (
                 <div className="flex gap-2">
                   <div className="relative flex-1"><Link2 className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input className="pl-8" value={sheets[i] ?? ""} onChange={(e) => setSheets(sheets.map((x, j) => (j === i ? e.target.value : x)))} placeholder="https://docs.google.com/spreadsheets/..." /></div>
-                  {<button disabled={!sheets[i]} onClick={() => onSync(i, sheets[i]!)} className="rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-40">Sync</button>}
+                  {<button disabled={!sheets[i]} onClick={() => onSync(i, sheets[i]!)} className="rounded-md bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40">Sync</button>}
                 </div>
               )}
               {i === 2 && mode === "link" && (
@@ -615,7 +718,7 @@ function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTar
                     </span>
                     {scope !== "ALL" && !hasOwn && <span className="text-[11px] text-warning">Belum diisi — memakai proporsi baseline</span>}
                   </div>
-                  <div className="grid grid-cols-[3rem_minmax(9rem,1fr)_minmax(9rem,1fr)] gap-1.5 text-xs">
+                  <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,1fr)] gap-1.5 text-xs">
                     <span /><span className="text-muted-foreground">Target RTD (Rp)</span><span className="text-muted-foreground">Target RTS (Rp)</span>
                     {grid.map((t, j) => (
                       <Fragment key={j}>
@@ -632,38 +735,24 @@ function SettingsModal({ open, setOpen, targetAdj, setTargetAdj, targets, setTar
             </div>
           ))}
         </div>
-      </DialogContent>
-    </Dialog>
   );
 }
 
-function BrandSlide({ period, setPeriod, factor, mScale, yScale, perLabel, pack }: { period: Period; setPeriod: (p: Period) => void; factor: number; mScale: number; yScale: number; perLabel: string; pack?: PackRow[] | undefined }) {
-  const SRC = pack ?? PACKAGING;
+function BrandSlide({ period: base, factor, mScale, yScale, perLabel, pack }: { period: "mtd" | "ytd"; factor: number; mScale: number; yScale: number; perLabel: string; pack?: PackRow[] | undefined }) {
   const [open, setOpen] = useState<string | null>(null);
-  const rows = SRC.map((p) => {
-    const sc = period === "mtd" ? mScale : yScale;
-    const vol = (period === "mtd" ? p.mtdVol : p.ytdVol) * factor * sc;
-    const val = (period === "mtd" ? p.mtdVal : p.ytdVal) * factor * sc;
-    const lyv = period === "mtd" ? p.lyMtdVal : p.lyYtdVal;
-    const gwt = lyv ? (period === "mtd" ? p.mtdVal : p.ytdVal) / lyv - 1 : 0;
-    return { ...p, vol, val, gwt };
-  });
-  const total = rows.reduce((a, r) => a + r.val, 0) || 1;
-  const totalVol = rows.reduce((a, r) => a + r.vol, 0);
-  const lyTotal = SRC.reduce((a, p) => a + (period === "mtd" ? p.lyMtdVal * mScale : p.lyYtdVal * yScale), 0) * factor || 1;
+  const [yoy, setYoy] = useState(false);
+  // the period follows the global filter; "YoY growth" is a view of the YTD figures
+  const period: Period = yoy ? "yoy" : base;
+  const { rows, total, totalVol, lyTotal } = calcPack(pack ?? PACKAGING, period, factor, mScale, yScale);
   const pie = rows.map((r) => ({ name: r.cat, value: period === "yoy" ? Math.max(0, +(r.gwt * 100).toFixed(1)) || 0.1 : +(r.val / total * 100).toFixed(1) }));
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <SectionTitle n="02" title="Brand & Packaging Distribution Analysis" sub={period === "mtd" ? `Periode: ${perLabel}` : period === "ytd" ? `Kumulatif YTD s/d ${perLabel}` : `Pertumbuhan YTD s/d ${perLabel} vs tahun lalu`} />
-        <div className="flex rounded-full border border-border bg-card p-1">
-          {([["mtd", "Bulan Berjalan / MTD"], ["ytd", "YTD"], ["yoy", "YoY Growth (% GWT)"]] as const).map(([k, l]) => (
-            <button key={k} onClick={() => setPeriod(k)} className={cn("rounded-full px-3.5 py-1.5 text-xs font-semibold", period === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{l}</button>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{period === "mtd" ? `Periode: ${perLabel}` : period === "ytd" ? `Kumulatif YTD s/d ${perLabel}` : `Pertumbuhan YTD s/d ${perLabel} vs tahun lalu`}</p>
+        <Seg label="Tampilan kemasan" value={yoy ? "yoy" : "share"} onChange={(v) => setYoy(v === "yoy")} options={[["share", "Share nilai"], ["yoy", "YoY Growth (% GWT)"]] as const} />
       </div>
       <div className="grid gap-4 lg:grid-cols-5">
-        <div className="glass-card p-5 lg:col-span-2 hover:translate-y-0">
+        <div className="glass-card p-5 lg:col-span-2">
           <CardHead icon={PieIcon} label={period === "yoy" ? "Kontribusi Growth Positif" : "Share Nilai per Kemasan"} />
           <div className="relative h-72">
             <ResponsiveContainer>
@@ -671,7 +760,7 @@ function BrandSlide({ period, setPeriod, factor, mScale, yScale, perLabel, pack 
                 <Pie data={pie} dataKey="value" nameKey="name" innerRadius="60%" outerRadius="88%" paddingAngle={3} stroke="none">
                   {pie.map((_, i) => <Cell key={i} fill={CHART_COLORS[i]} />)}
                 </Pie>
-                <Tooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 12 }} formatter={(v: number) => `${v}%`} />
+                <Tooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 6 }} formatter={(v: number) => `${v}%`} />
               </PieChart>
             </ResponsiveContainer>
             <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
@@ -681,7 +770,7 @@ function BrandSlide({ period, setPeriod, factor, mScale, yScale, perLabel, pack 
           </div>
           <div className="flex flex-wrap justify-center gap-3 text-xs">{pie.map((p, i) => <span key={p.name} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: CHART_COLORS[i] }} />{p.name}</span>)}</div>
         </div>
-        <div className="glass-card overflow-x-auto p-5 lg:col-span-3 hover:translate-y-0">
+        <div className="glass-card overflow-x-auto p-5 lg:col-span-3">
           <CardHead icon={Gauge} label="Brand & Packaging Breakdown" />
           <table className="mt-4 w-full text-sm">
             <thead className="text-xs text-muted-foreground"><tr className="border-b border-border">
@@ -719,7 +808,6 @@ function BrandSlide({ period, setPeriod, factor, mScale, yScale, perLabel, pack 
   );
 }
 
-type YD = { rtdT: number; rtsT: number; rtdR: number; rtsR: number; rtdLY: number; rtsLY: number };
 function DetailTable({ yd, month, factor, adj }: { yd: YD[]; month: number; factor: number; adj: number }) {
   const c = "whitespace-nowrap px-3 py-2 text-right tabular-nums";
   const num = (v: number) => Math.round(v).toLocaleString("id-ID");
@@ -781,15 +869,15 @@ function DetailTable({ yd, month, factor, adj }: { yd: YD[]; month: number; fact
   );
 }
 
-function ParetoTable({ factor, outlets, total: realTotal, search = "" }: { factor: number; outlets?: Outlet[] | undefined; total?: number | undefined; search?: string }) {
+function ParetoTable({ factor, outlets, total: realTotal, search = "", prevYear }: { factor: number; outlets?: Outlet[] | undefined; total?: number | undefined; search?: string; prevYear: number }) {
   const list: Outlet[] = outlets ?? OUTLETS;
   const f = outlets ? 1 : factor;
   const total = (outlets ? realTotal || 1 : OUTLETS.reduce((a, o) => a + o.value, 0) / 0.62);
   let cum = 0;
   return (
-    <table className="w-full text-sm">
+    <table className="w-full min-w-[40rem] text-sm">
       <thead className="text-xs text-muted-foreground">
-        <tr className="border-b border-border"><th className="py-2 text-left">#</th><th className="text-left">Outlet</th><th className="text-left">Channel</th><th className="text-right">Realisasi</th><th className="text-right">Share</th><th className="w-48 pl-6 text-left">Kumulatif</th></tr>
+        <tr className="border-b border-border"><th className="py-2 text-left">#</th><th className="text-left">Outlet</th><th className="text-left">Channel</th><th className="text-right">Realisasi</th><th className="text-right">Share</th><th className="whitespace-nowrap pl-4 text-right">vs {prevYear}</th><th className="w-44 pl-6 text-left">Kumulatif</th></tr>
       </thead>
       <tbody>
         {list.map((o, i) => {
@@ -802,6 +890,7 @@ function ParetoTable({ factor, outlets, total: realTotal, search = "" }: { facto
               <td><span className="rounded-full bg-surface px-2 py-0.5 text-xs">{o.channel}</span></td>
               <td className="whitespace-nowrap text-right tabular-nums">{fmt(o.value * f)}</td>
               <td className="text-right tabular-nums">{pct(s)}</td>
+              <td className="whitespace-nowrap pl-4 text-right">{o.ly ? <StatusTag tone={o.value >= o.ly ? "good" : "bad"}>{o.value >= o.ly ? "Naik" : "Turun"} {pct(Math.abs(o.value / o.ly - 1))}</StatusTag> : <span className="text-xs text-muted-foreground">–</span>}</td>
               <td className="pl-6"><div className="flex items-center gap-2"><div className="h-1.5 flex-1 rounded-full bg-surface"><div className="h-full rounded-full bg-primary" style={{ width: `${cum * 100}%` }} /></div><span className="w-12 text-right text-xs tabular-nums">{pct(cum)}</span></div></td>
             </tr>
           );

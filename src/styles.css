@@ -20,7 +20,7 @@
 
 @theme inline {
   --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", ui-sans-serif, sans-serif;
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
   --color-success: var(--success);
   --color-danger: var(--danger);
   --color-warning: var(--warning);
@@ -59,6 +59,9 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-accent-gold: var(--accent-gold);
+  --color-gold: var(--gold);
+  --color-stage: var(--stage);
+  --color-paper: var(--paper);
   --color-highlight: var(--highlight);
   --color-hero-from: var(--hero-from);
   --color-hero-to: var(--hero-to);
@@ -79,54 +82,58 @@
 }
 
 :root {
-  --radius: 1rem;
-  --background: oklch(0.959 0.007 152);
-  --foreground: oklch(0.259 0.031 260);
-  --card: oklch(1.000 0.000 90);
-  --card-foreground: oklch(0.259 0.031 260);
-  --surface: oklch(0.941 0.012 154);
-  --popover: oklch(1.000 0.000 90);
-  --popover-foreground: oklch(0.259 0.031 260);
-  --primary: oklch(0.323 0.058 168);
-  --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.941 0.012 154);
-  --secondary-foreground: oklch(0.259 0.031 260);
-  --muted: oklch(0.941 0.012 154);
-  --muted-foreground: oklch(0.492 0.022 162);
-  --accent: oklch(0.913 0.018 156);
-  --accent-foreground: oklch(0.259 0.031 260);
-  --destructive: oklch(0.505 0.190 28);
+  --radius: 0.375rem;
+  --background: oklch(0.965 0.006 100);
+  --foreground: oklch(0.235 0.022 172);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.235 0.022 172);
+  --surface: oklch(0.945 0.008 100);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.235 0.022 172);
+  --primary: oklch(0.375 0.066 168);
+  --primary-foreground: oklch(0.985 0.004 100);
+  --secondary: oklch(0.945 0.008 100);
+  --secondary-foreground: oklch(0.235 0.022 172);
+  --muted: oklch(0.945 0.008 100);
+  --muted-foreground: oklch(0.49 0.035 257);
+  --accent: oklch(0.93 0.014 150);
+  --accent-foreground: oklch(0.235 0.022 172);
+  --destructive: oklch(0.52 0.165 24);
   --destructive-foreground: oklch(1 0 0);
-  --success: oklch(0.527 0.137 150);
-  --danger: oklch(0.505 0.190 28);
-  --warning: oklch(0.555 0.146 49);
-  --info: oklch(0.488 0.217 264);
+  --success: oklch(0.5 0.115 158);
+  --danger: oklch(0.52 0.165 24);
+  --warning: oklch(0.52 0.105 70);
+  --info: oklch(0.49 0.035 257);
   --highlight: oklch(0.879 0.153 92);
-  --border: oklch(0.852 0.022 159);
-  --input: oklch(0.852 0.022 159);
-  --ring: oklch(0.448 0.108 151);
-  --chart-1: oklch(0.448 0.108 151);
-  --chart-2: oklch(0.735 0.048 162);
-  --chart-3: oklch(0.511 0.086 186);
-  --chart-4: oklch(0.555 0.146 49);
-  --chart-5: oklch(0.532 0.141 132);
-  --hero-from: oklch(0.323 0.058 168);
-  --hero-to: oklch(0.393 0.090 153);
-  --kpi-forest: oklch(0.323 0.058 168);
-  --kpi-deficit: oklch(0.444 0.161 27);
-  --kpi-surplus: oklch(0.527 0.137 150);
-  --kpi-teal: oklch(0.511 0.086 186);
-  --kpi-olive: oklch(0.532 0.141 132);
-  --sidebar: oklch(1.000 0.000 90);
-  --sidebar-foreground: oklch(0.259 0.031 260);
-  --sidebar-primary: oklch(0.323 0.058 168);
-  --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.941 0.012 154);
-  --sidebar-accent-foreground: oklch(0.259 0.031 260);
-  --sidebar-border: oklch(0.852 0.022 159);
-  --sidebar-ring: oklch(0.448 0.108 151);
-  --accent-gold: oklch(0.555 0.146 49);
-  --shadow-elevated: 0 1px 2px 0 color-mix(in oklab, var(--primary) 10%, transparent), 0 8px 24px -16px color-mix(in oklab, var(--primary) 35%, transparent);
+  --border: oklch(0.895 0.01 100);
+  --input: oklch(0.86 0.012 100);
+  --ring: oklch(0.475 0.085 162);
+  --chart-1: oklch(0.375 0.066 168);
+  --chart-2: oklch(0.82 0.03 160);
+  --chart-3: oklch(0.55 0.095 162);
+  --chart-4: oklch(0.7 0.085 85);
+  --chart-5: oklch(0.554 0.041 257);
+  --hero-from: oklch(0.375 0.066 168);
+  --hero-to: oklch(0.475 0.085 162);
+  --kpi-forest: oklch(0.375 0.066 168);
+  --kpi-deficit: oklch(0.52 0.165 24);
+  --kpi-surplus: oklch(0.5 0.115 158);
+  --kpi-teal: oklch(0.475 0.085 162);
+  --kpi-olive: oklch(0.554 0.041 257);
+  --sidebar: oklch(0.31 0.058 168);
+  --sidebar-foreground: oklch(0.93 0.012 110);
+  --sidebar-primary: oklch(0.7 0.085 85);
+  --sidebar-primary-foreground: oklch(0.2 0.03 168);
+  --sidebar-accent: oklch(0.375 0.066 168);
+  --sidebar-accent-foreground: oklch(0.985 0.004 100);
+  --sidebar-border: oklch(0.4 0.055 168);
+  --sidebar-ring: oklch(0.7 0.085 85);
+  /* gold: --gold for rules and text on forest; --accent-gold is dark enough for text on ivory */
+  --gold: oklch(0.7 0.085 85);
+  --accent-gold: oklch(0.5 0.085 80);
+  --stage: oklch(0.19 0.028 170);
+  --paper: oklch(0.975 0.006 100);
+  --shadow-elevated: 0 1px 0 0 color-mix(in oklab, var(--foreground) 4%, transparent);
   --glow-primary: 0 6px 18px -10px color-mix(in oklab, var(--primary) 55%, transparent);
 }
 
@@ -146,11 +153,20 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-elevated);
-  transition: border-color .2s ease;
-  &:hover { border-color: color-mix(in oklab, var(--primary) 45%, var(--border)); }
 }
 @utility glow-primary { box-shadow: var(--glow-primary); }
-@layer base { body { font-family: var(--font-sans); } .font-display { font-family: var(--font-display); } }
+@layer base {
+  body { font-family: var(--font-sans); }
+  .font-display { font-family: var(--font-display); font-variant-numeric: lining-nums; letter-spacing: -0.01em; }
+}
+
+/* Presentation motion: short and purposeful; off for reduced motion or when the presenter turns it off */
+@keyframes dcc-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes dcc-fade { from { opacity: 0; } to { opacity: 1; } }
+@utility anim-rise { animation: dcc-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@utility anim-fade { animation: dcc-fade 0.3s ease both; }
+.no-motion *, .no-motion { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .anim-rise, .anim-fade { animation: none; } }
 
 @utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
 
