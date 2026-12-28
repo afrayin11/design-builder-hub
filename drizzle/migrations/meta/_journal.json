@@ -1,5 +1,20 @@
 {
   "version": "7",
   "dialect": "postgresql",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798447169626,
+      "tag": "0000_dcc_team_data",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798447378637,
+      "tag": "0001_dcc_first_admin",
+      "breakpoints": true
+    }
+  ]
 }

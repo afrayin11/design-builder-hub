@@ -1,21 +1,39 @@
 import { useCallback, useEffect, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { saveStockInput } from "@/lib/team.functions";
 import { MOCK_BDP } from "@/lib/stock-calc";
 
-/** BDP and manual price per SKU typed by the user, kept in this browser. */
-export function useStockInputs() {
-  const [bdp, setBdp] = useState<Record<string, number>>({});
-  // distributor purchase price per CTN typed by the user; empty = price from the stock file
-  const [prices, setPrices] = useState<Record<string, number>>({});
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    try { const d = JSON.parse(localStorage.getItem("sosro-bdp") || "null"); setBdp(d ?? MOCK_BDP); } catch { setBdp(MOCK_BDP); }
-    try { const d = JSON.parse(localStorage.getItem("sosro-stock-prices") || "null"); if (d && typeof d === "object") setPrices(d); } catch { /* keep empty */ }
-    setLoaded(true);
-  }, []);
-  useEffect(() => { if (loaded) localStorage.setItem("sosro-stock-prices", JSON.stringify(prices)); }, [prices, loaded]);
-  useEffect(() => { if (loaded) localStorage.setItem("sosro-bdp", JSON.stringify(bdp)); }, [bdp, loaded]);
-  const commitPrice = useCallback((code: string, v: number) => setPrices((p) => { if ((p[code] ?? 0) === v) return p; const next = { ...p }; if (v) next[code] = v; else delete next[code]; return next; }), []);
-  const commitBdp = useCallback((code: string, v: number) => setBdp((p) => ((p[code] ?? 0) === v ? p : { ...p, [code]: v })), []);
-  return { bdp, prices, commitBdp, commitPrice };
+/** Complete shared SKU overrides, paginated by code (no Data API row cap). */
+async function fetchInputs() {
+  const bdp: Record<string, number> = {}, prices: Record<string, number> = {};
+  let after = "";
+  for (;;) {
+    let q = supabase.from("dcc_stock_inputs").select("code,bdp,price").order("code").limit(500);
+    if (after) q = q.gt("code", after);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    if (!data.length) break;
+    for (const s of data) { bdp[s.code] = s.bdp; prices[s.code] = s.price; }
+    after = data[data.length - 1]!.code;
+  }
+  return { bdp, prices };
+}
+/** Shared stock edits: the server and RLS both enforce who may edit. */
+export function useStockInputs(canEdit: boolean, isExample: boolean, enabled: boolean) {
+  const cache = useQueryClient();
+  const q = useQuery({ queryKey: ["dcc-stock-inputs"], queryFn: fetchInputs, enabled });
+  const save = useServerFn(saveStockInput);
+  const [error, setError] = useState("");
+  const m = useMutation({ mutationFn: save, onSuccess: () => { setError(""); void cache.invalidateQueries({ queryKey: ["dcc-stock-inputs"] }); }, onError: () => setError("Perubahan belum tersimpan. Coba lagi.") });
+  const commitPrice = useCallback((code: string, value: number) => {
+    if (canEdit && (q.data?.prices[code] ?? 0) !== value) m.mutate({ data: { code, field: "price", value } });
+  }, [canEdit, q.data]);
+  const commitBdp = useCallback((code: string, value: number) => {
+    if (canEdit && (q.data?.bdp[code] ?? 0) !== value) m.mutate({ data: { code, field: "bdp", value } });
+  }, [canEdit, q.data]);
+  // Sample BDP is used only when there is no real stock source.
+  return { bdp: q.data ? (isExample ? { ...MOCK_BDP, ...q.data.bdp } : q.data.bdp) : {}, prices: q.data?.prices ?? {}, commitBdp, commitPrice, canEdit, error: q.error ? "BDP dan harga belum bisa dimuat." : error, pending: m.isPending };
 }
 export type StockInputs = ReturnType<typeof useStockInputs>;

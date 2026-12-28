@@ -14,16 +14,138 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      dcc_sources: {
+        Row: {
+          path: string
+          record_count: number
+          slot: number
+          source_name: string
+          source_url: string
+          synced_at: string
+          synced_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          path: string
+          record_count: number
+          slot: number
+          source_name: string
+          source_url?: string
+          synced_at?: string
+          synced_by?: string
+        }
+        Update: {
+          path?: string
+          record_count?: number
+          slot?: number
+          source_name?: string
+          source_url?: string
+          synced_at?: string
+          synced_by?: string
+        }
+        Relationships: []
+      }
+      dcc_stock_inputs: {
+        Row: {
+          bdp: number
+          code: string
+          price: number
+        }
+        ComputedFields: never
+        Insert: {
+          bdp?: number
+          code: string
+          price?: number
+        }
+        Update: {
+          bdp?: number
+          code?: string
+          price?: number
+        }
+        Relationships: []
+      }
+      dcc_targets: {
+        Row: {
+          adjustment: number
+          id: boolean
+          mode: string
+          scoped: NonNullable<Json>
+          source_url: string
+          targets: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          adjustment?: number
+          id?: boolean
+          mode?: string
+          scoped?: NonNullable<Json>
+          source_url?: string
+          targets: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          adjustment?: number
+          id?: boolean
+          mode?: string
+          scoped?: NonNullable<Json>
+          source_url?: string
+          targets?: NonNullable<Json>
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      user_roles: {
+        Row: {
+          id: string
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        Update: {
+          id?: string
+          role?: Database["public"]["Enums"]["app_role"]
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      dcc_bootstrap: { Args: Record<PropertyKey, never>; Returns: undefined }
+      dcc_set_role: {
+        Args: {
+          _role: Database["public"]["Enums"]["app_role"]
+          _user_id: string
+        }
+        Returns: undefined
+      }
+      dcc_team: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          email: string
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }[]
+      }
+      has_role: {
+        Args: {
+          _role: Database["public"]["Enums"]["app_role"]
+          _user_id: string
+        }
+        Returns: boolean
+      }
+      is_dcc_member: { Args: Record<PropertyKey, never>; Returns: boolean }
     }
     Enums: {
-      [_ in never]: never
+      app_role: "admin" | "spv" | "asm" | "sm"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +272,8 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      app_role: ["admin", "spv", "asm", "sm"],
+    },
   },
 } as const

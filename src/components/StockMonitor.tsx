@@ -23,7 +23,7 @@ type C = StockCalc;
 const doiDays = (d: number | null) => (d == null ? "–" : `${d.toFixed(1)} Hari`);
 
 /** Editable number cell (BDP, Harga / CTN): keeps its text locally; the table recalculates 400 ms after typing stops, or on blur / Enter. */
-const NumCell = memo(function NumCell({ code, value, onCommit, label, hint = "0", tone }: { code: string; value: number; onCommit: (code: string, v: number) => void; label: string; hint?: string; tone: "bdp" | "price" }) {
+const NumCell = memo(function NumCell({ code, value, onCommit, label, hint = "0", tone, disabled }: { code: string; value: number; onCommit: (code: string, v: number) => void; label: string; hint?: string; tone: "bdp" | "price"; disabled: boolean }) {
   const show = (v: number) => (v ? v.toLocaleString("id-ID") : "");
   const [txt, setTxt] = useState(show(value));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -31,7 +31,7 @@ const NumCell = memo(function NumCell({ code, value, onCommit, label, hint = "0"
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const commit = (s: string) => { if (timer.current) clearTimeout(timer.current); timer.current = null; onCommit(code, Math.max(0, typedInt(s))); };
   return (
-    <input aria-label={`${label} ${code}`} inputMode="numeric" value={txt} placeholder={hint}
+    <input disabled={disabled} aria-label={`${label} ${code}`} inputMode="numeric" value={txt} placeholder={hint}
       onChange={(e) => { const s = show(Math.max(0, typedInt(e.target.value))); setTxt(s); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => commit(s), 400); }}
       onBlur={() => commit(txt)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
       className={cn("rounded-md border px-2 py-1 text-right tabular-nums outline-hidden", tone === "bdp"
@@ -79,6 +79,9 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, has
 
   return (
     <div className="space-y-6">
+      {inputs.error && <p role="alert" className="text-sm text-danger">{inputs.error}</p>}
+      {inputs.pending && <p role="status" className="text-xs text-muted-foreground">Menyimpan perubahan stok…</p>}
+      {!inputs.canEdit && <p className="text-xs text-muted-foreground">Harga dan BDP hanya dapat diubah admin.</p>}
       <p className="text-sm text-muted-foreground">Posisi stok per <span className="font-semibold text-foreground">{cutoffLabel}</span> · target DOI {TARGET_DOI} hari · {stock ? `file stok DMS (${stock.length} SKU)` : "data contoh"} · AVG {hasSales ? "dari transaksi DMS" : "contoh"}{nonSaleCount > 0 && ` · ${nonSaleCount} item non-jual (nilai 0) tidak masuk DOI`}</p>
 
       <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">
@@ -155,11 +158,11 @@ export const StockMonitor = memo(function StockMonitor({ cutoffLabel, stock, has
                           <td className="whitespace-nowrap px-3">{s.name}{s.nonSale && <span className="ml-2 rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold uppercase">Non-jual</span>}</td>
                           <td className="whitespace-nowrap px-3 text-muted-foreground">{s.pack}</td>
                           <td className="bg-primary/5 px-1.5 py-1 text-right">
-                            <NumCell code={s.code} value={s.manual} onCommit={commitPrice} label="Harga per CTN" hint={s.filePrice ? n(s.filePrice) : "isi harga"} tone="price" />
+                            <NumCell code={s.code} value={s.manual} onCommit={commitPrice} label="Harga per CTN" hint={s.filePrice ? n(s.filePrice) : "isi harga"} tone="price" disabled={!inputs.canEdit} />
                           </td>
                           <td className={c}>{n1(s.ctn)}</td>
                           <td className="bg-warning/10 px-1.5 py-1">
-                            <NumCell code={s.code} value={s.b} onCommit={commitBdp} label="BDP" tone="bdp" />
+                            <NumCell code={s.code} value={s.b} onCommit={commitBdp} label="BDP" tone="bdp" disabled={!inputs.canEdit} />
                           </td>
                           <td className={c}>{n(s.pcs)}</td>
                           <td className={cn(c, "font-semibold")}>{n1(s.eff)}</td>

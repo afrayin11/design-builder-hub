@@ -8,3 +8,5 @@
 - [x] Uji 375 / 768 / 1440 px dan pintasan keyboard
 - [ ] Login per orang; peran SPV / ASM / Sales Manager melekat pada akun (jawaban pengguna)
 - [ ] Data penjualan, target, dan stok disimpan bersama untuk tim: satu kali Sync terlihat di semua perangkat (jawaban pengguna)
+
+- [ ] Orang pertama yang masuk menjadi admin (dikonfirmasi); akun berikutnya menunggu penetapan peran

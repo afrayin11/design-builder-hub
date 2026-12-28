@@ -184,3 +184,6 @@
   table { font-size: 9px; }
   table th, table td { padding-left: 4px !important; padding-right: 4px !important; }
 }
+
+/* Provider button uses Google's neutral light theme, not the brand's forest green. */
+.google-signin { background: oklch(1 0 0); border-color: oklch(0.568 0.004 146); color: oklch(0.239 0 0); }
