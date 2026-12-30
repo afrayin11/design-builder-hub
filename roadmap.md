@@ -21,3 +21,8 @@
 - Ekspor PowerPoint adalah fondasi lanjutan, belum menjadi fitur unduh; tidak menampilkan tombol palsu.
 - Email pemulihan dan pembatasan login bersamaan belum diuji end-to-end. Pengaturan hosted tidak dapat dibaca melalui akses shell; perubahan konfigurasi dikonfirmasi alat platform.
 - DCC_INITIAL_PASSWORD tetap terenkripsi karena pemilik menolak penghapusannya; tidak lagi digunakan oleh kode setelah aktivasi.
+
+## Email pemulihan — 30 Desember 2026
+- [x] Ajukan perubahan email akun yang sama ke yusuf.yin118@gmail.com melalui Cloud Auth; ID akun tetap.
+- [x] Login dan pemulihan mengikuti email resmi akun berdasarkan ID, bukan salinan email lama; empat tes mencakup email terkonfirmasi, perubahan tertunda, identitas salah, dan kegagalan layanan.
+- [ ] Aktivasi email baru dan uji penerimaan tautan pemulihan menunggu pemilik mengonfirmasi perubahan email di kotak masuk lama/baru. Selama tertunda, alamat resmi akun masih alamat lama.
