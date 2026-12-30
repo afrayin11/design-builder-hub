@@ -14,6 +14,7 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAudienceRouteImport } from './routes/_authenticated/audience'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
+import { Route as AuthenticatedPresentationReportRouteImport } from './routes/_authenticated/presentation-report'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -39,18 +40,26 @@ const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedPresentationReportRoute =
+  AuthenticatedPresentationReportRouteImport.update({
+    id: '/presentation-report',
+    path: '/presentation-report',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/reset-password': typeof ResetPasswordRoute
   '/audience': typeof AuthenticatedAudienceRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/presentation-report': typeof AuthenticatedPresentationReportRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/reset-password': typeof ResetPasswordRoute
   '/audience': typeof AuthenticatedAudienceRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/presentation-report': typeof AuthenticatedPresentationReportRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -59,12 +68,23 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/audience': typeof AuthenticatedAudienceRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
+  '/_authenticated/presentation-report': typeof AuthenticatedPresentationReportRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/reset-password' | '/audience' | '/dashboard'
+  fullPaths:
+    | '/'
+    | '/reset-password'
+    | '/audience'
+    | '/dashboard'
+    | '/presentation-report'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/reset-password' | '/audience' | '/dashboard'
+  to:
+    | '/'
+    | '/reset-password'
+    | '/audience'
+    | '/dashboard'
+    | '/presentation-report'
   id:
     | '__root__'
     | '/'
@@ -72,6 +92,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/_authenticated/audience'
     | '/_authenticated/dashboard'
+    | '/_authenticated/presentation-report'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -117,17 +138,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedDashboardRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/presentation-report': {
+      id: '/_authenticated/presentation-report'
+      path: '/presentation-report'
+      fullPath: '/presentation-report'
+      preLoaderRoute: typeof AuthenticatedPresentationReportRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAudienceRoute: typeof AuthenticatedAudienceRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
+  AuthenticatedPresentationReportRoute: typeof AuthenticatedPresentationReportRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAudienceRoute: AuthenticatedAudienceRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
+  AuthenticatedPresentationReportRoute: AuthenticatedPresentationReportRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
