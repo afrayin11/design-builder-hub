@@ -11,6 +11,7 @@ import { ConfirmChange, type ChangeRequest } from "@/components/dcc/ConfirmChang
 import { AuditHistory } from "@/components/dcc/AuditHistory";
 import { ProfileSettings, useProfile } from "@/components/dcc/ProfileSettings";
 import { TeamSettings } from "@/components/dcc/TeamSettings";
+import { PerspectiveSelection } from "@/components/dcc/PerspectiveSelection";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3, Bell, CalendarClock, ChevronDown, Gauge, Info, Link2, PieChart as PieIcon, Presentation as PresentationIcon,
@@ -32,7 +33,7 @@ import { AlertCard, AlertsModule, ChannelTable, DataStatus, RankList, ReportModu
 import { Presentation, PrepDialog, stamp, type SlideId, type Snapshot } from "@/components/dcc/presentation";
 import { PACKAGING, type Period, CHANNELS, CLOSED_MONTHS, MONTHS, MONTHS_ID, YEARS, CATEGORY_MAP, type PackCat, OUTLETS, REPS, TOTAL_WEIGHT, monthly, type Channel, type Rep } from "@/lib/sosro-data";
 import { loadStock, skuDemand, type StockRow } from "@/lib/stock";
-import { MOCK_AVG, MOCK_STOCK, calcStock, stockSummary } from "@/lib/stock-calc";
+import { calcStock, stockSummary } from "@/lib/stock-calc";
 import { useStockInputs } from "@/hooks/use-stock-inputs";
 import { buildInsights } from "@/lib/insights";
 import { buildAlerts } from "@/lib/alerts";
@@ -99,7 +100,9 @@ export function Dashboard() {
   const navigate = useNavigate(), cache = useQueryClient();
   const { data: team } = useSuspenseQuery(teamStateOptions());
   const profile = useProfile(team.user.id);
-  const role: Role = team.role ?? "sm", canEdit = permissions(team.role,team.admin).writeData;
+  const [perspective, setPerspective] = useState<Role | null>(null);
+  const [choosingPerspective, setChoosingPerspective] = useState(true);
+  const role: Role = perspective ?? team.role ?? "sm", canEdit = permissions(team.role,team.admin).writeData;
   const saveTg = useServerFn(saveTeamTargets), approveTg = useServerFn(approveTeamTargets);
   const approval = useMutation({ mutationFn: approveTg, onSuccess: () => { void cache.invalidateQueries({ queryKey: ["dcc-team-state"] }); } });
   const targetSave = useMutation({ mutationFn: saveTg, onSuccess: () => { void cache.invalidateQueries({ queryKey: ["dcc-team-state"] }); } });
@@ -384,8 +387,8 @@ export function Dashboard() {
   });
 
   // Stock health from the same per-SKU figures as the stock table (3-month demand basis)
-  const demand = useMemo(() => (dms ? skuDemand(stock ?? MOCK_STOCK, dms) : { avg: MOCK_AVG, merged: {} as Record<string, string> }), [dms, stock]);
-  const stk = useMemo(() => stockSummary(calcStock(stock ?? MOCK_STOCK, demand.avg, demand.merged, "a3", stockInputs.bdp, stockInputs.prices)), [stock, demand, stockInputs.bdp, stockInputs.prices]);
+  const demand = useMemo(() => (dms ? skuDemand(stock ?? [], dms) : { avg: {}, merged: {} as Record<string, string> }), [dms, stock]);
+  const stk = useMemo(() => stockSummary(calcStock(stock ?? [], demand.avg, demand.merged, "a3", stockInputs.bdp, stockInputs.prices)), [stock, demand, stockInputs.bdp, stockInputs.prices]);
   const alerts = buildAlerts({
     sample, stockSample: !stock, period: spanLabel, prevYear: year - 1, fmt, real, target, ly,
     reps: repRows.map((r) => ({ name: r.name, real: r.real, target: r.target })), missingTarget: year === 2026 ? missingTarget : [],
@@ -409,7 +412,7 @@ export function Dashboard() {
   }, [printing]);
 
   const lastTx = agg?.last ? `${agg.last % 100} ${MONTHS[Math.floor(agg.last / 100) - 1]} ${year}` : "";
-  const fresh: { tone: Tone; text: string } = sample ? { tone: "warn", text: "Data contoh" } : lastTx ? { tone: "good", text: `Transaksi s/d ${lastTx}` } : { tone: "warn", text: `Belum ada transaksi ${year}` };
+  const fresh: { tone: Tone; text: string } = sample ? { tone: "warn", text: "Belum ada data penjualan" } : lastTx ? { tone: "good", text: `Transaksi s/d ${lastTx}` } : { tone: "warn", text: `Belum ada transaksi ${year}` };
   const when = (i: number) => (meta[i] ? `Sync ${stamp(meta[i]!.at)}` : "Belum pernah sync");
   const salesStatus = (i: number): SourceStatus => {
     const part = dmsParts[i], m = syncMsg[i] ?? "", sum = !!part?.[0]?.only;
@@ -418,7 +421,7 @@ export function Dashboard() {
     if (m === "Sinkronisasi...") return { ...base, tone: "info", status: "Sedang dimuat", note: "Membaca sumber…" };
     if (part && !sum) return { ...base, tone: "good", status: "Terverifikasi", note: sheets[i] ? "Dari Google Sheets" : "Dari file CSV yang diunggah" };
     if (part) return { ...base, tone: "warn", status: "Ringkasan tersimpan", note: "Angka per hari dan outlet dari sinkronisasi sebelumnya (semua tahun); rincian SKU perlu Sync ulang." };
-    return { ...base, tone: dms ? "info" : "warn", status: dms ? "Kosong" : "Belum terhubung", note: dms ? "Tidak ada sumber untuk slot ini." : "Dasbor memakai data contoh sampai sumber dihubungkan." };
+    return { ...base, tone: dms ? "info" : "warn", status: dms ? "Kosong" : "Belum terhubung", note: dms ? "Tidak ada sumber untuk slot ini." : "Hubungkan sumber penjualan untuk mengisi laporan." };
   };
   const targetIsDefault = !Object.keys(scoped).length && targets.every((t, i) => t.rtd === monthly[i]!.rtdTarget && t.rts === monthly[i]!.rtsTarget);
   const sources: SourceStatus[] = [
@@ -428,7 +431,7 @@ export function Dashboard() {
       : { name: SOURCE_NAMES[2]!, tone: "good", status: "Tersimpan", count: `${Object.keys(scoped).length} salesman + Total Depo`, at: when(2), note: targetMode === "link" ? "Dari sheet target" : "Input manual" },
     (syncMsg[3] ?? "").startsWith("✗") ? { name: SOURCE_NAMES[3]!, tone: "bad", status: "Gagal dimuat", count: "–", at: when(3), note: syncMsg[3]!.slice(2) }
       : stock ? { name: SOURCE_NAMES[3]!, tone: "good", status: "Terverifikasi", count: `${stock.length} SKU`, at: when(3), note: "File stok DMS" }
-      : { name: SOURCE_NAMES[3]!, tone: "warn", status: "Belum terhubung", count: "–", at: when(3), note: "Halaman stok memakai data contoh." },
+      : { name: SOURCE_NAMES[3]!, tone: "warn", status: "Belum terhubung", count: "–", at: when(3), note: "Hubungkan sumber stok untuk melihat persediaan dan DOI." },
   ];
 
   const snapshot = (c: { title: string; slides: SlideId[]; anim: boolean }): Snapshot => ({
@@ -523,6 +526,7 @@ export function Dashboard() {
   const exportName = (s: string) => `sosro-dcc-${s}-${year}-${String(month + 1).padStart(2, "0")}.csv`;
 
   if (!team.role) return <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-md"><p className="text-xs uppercase tracking-[0.2em] text-accent-gold">SOSRO DCC</p><h1 className="mt-3 font-display text-3xl">Menunggu penetapan peran</h1><p className="mt-3 text-sm text-muted-foreground">Anda sudah masuk sebagai {team.user.email}. Admin perlu menetapkan SPV, ASM, atau Sales Manager sebelum Anda dapat melihat data depo.</p><div className="mt-5 flex gap-3"><button type="button" onClick={() => void cache.invalidateQueries({ queryKey: ["dcc-team-state"] })} className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground">Periksa peran</button><button type="button" onClick={() => void logout()} className="rounded-md border border-border px-4 py-2 text-sm">Keluar akun</button></div></div></div>;
+  if (choosingPerspective) return <PerspectiveSelection current={perspective} onSelect={(next) => { setPerspective(next); setChoosingPerspective(false); }} onLogout={() => void logout()} />;
   if ((!loaded || dataError) && !deck) return <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-lg"><h1 className="font-display text-2xl">{dataError ? "Data tim belum bisa dimuat" : "Memuat data tim…"}</h1><p className="mt-2 text-sm text-muted-foreground">{dataError || "Membaca seluruh sumber penjualan dan stok privat."}</p>{dataError && <button type="button" onClick={() => setReload((n) => n + 1)} className="mt-4 rounded-md bg-primary px-4 py-2 text-primary-foreground">Coba lagi</button>}</div></div>;
 
   return (
@@ -546,7 +550,8 @@ export function Dashboard() {
                   {alerts.length ? <ul className="max-h-80 divide-y divide-border overflow-y-auto">{alerts.slice(0, 5).map((a) => <li key={a.id}><button type="button" onClick={() => setMod("alerts")} className="block w-full px-4 py-2.5 text-left hover:bg-surface"><StatusTag tone={a.priority === "tinggi" ? "bad" : a.priority === "sedang" ? "warn" : "good"}>{a.priority === "rendah" ? "Informasi" : `Prioritas ${a.priority}`}</StatusTag><span className="mt-0.5 block text-sm font-medium">{a.title}</span></button></li>)}</ul> : <Empty>Tidak ada notifikasi.</Empty>}
                 </PopoverContent>
               </Popover>
-              <button type="button" onClick={() => setPrepOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90"><PresentationIcon className="h-4 w-4" aria-hidden /><span className="sr-only sm:not-sr-only">Presentation Mode</span></button>
+              <button type="button" onClick={() => setChoosingPerspective(true)} aria-label="Switch Profile" title="Ganti perspektif" className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border bg-card text-primary"><Users className="h-4 w-4" aria-hidden /></button>
+              <button type="button" disabled={sample} title={sample ? "Sync sumber penjualan sebelum presentasi" : "Presentation Mode"} onClick={() => setPrepOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"><PresentationIcon className="h-4 w-4" aria-hidden /><span className="sr-only sm:not-sr-only">Presentation Mode</span></button>
             </div>
           </div>
           <div className="flex items-center gap-2 border-t border-border px-4 py-2 sm:px-6 lg:px-8">
@@ -568,13 +573,15 @@ export function Dashboard() {
             <h1 className="font-display text-xl font-bold text-primary">SOSRO Distribution Command Center · {nav.label}</h1>
             <p className="text-xs text-muted-foreground">{filterChips.join(" · ")}</p>
           </div>
-          {notesFor.length > 0 && (
+          {!sample && notesFor.length > 0 && (
             <ul className="space-y-1 rounded-md border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground print:hidden">
               {notesFor.map((n) => <li key={n} className="flex gap-2"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-gold" aria-hidden />{n}</li>)}
             </ul>
           )}
 
-          {mod === "overview" && (
+          {sample && ["overview", "sales", "outlet", "brand", "alerts", "report"].includes(mod) && <Panel title="Data penjualan belum tersedia" note="Tidak ada angka contoh yang dipakai sebagai data operasional."><p className="text-sm text-muted-foreground">Hubungkan sumber penjualan di Data Center. Laporan, insight, ekspor, dan presentasi akan tersedia setelah sinkronisasi berhasil.</p><button type="button" onClick={() => setMod("data")} className="mt-4 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Buka Data Center</button></Panel>}
+
+          {!sample && mod === "overview" && (
             <>
               {year === 2026 && missingTarget.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-4 py-2.5 text-xs font-semibold text-warning">
@@ -593,9 +600,9 @@ export function Dashboard() {
             </>
           )}
 
-          {mod === "sales" && <SalesModule reps={repRows} channels={channelRows} trend={rows} spanLabel={spanLabel} catSeg={catSeg} />}
+          {!sample && mod === "sales" && <SalesModule reps={repRows} channels={channelRows} trend={rows} spanLabel={spanLabel} catSeg={catSeg} />}
 
-          {mod === "outlet" && (
+          {!sample && mod === "outlet" && (
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-4">
                 <Stat label="Top 5 outlet" value={pct(outlets.slice(0, 5).reduce((a, o) => a + o.value, 0) / outletTotal)} sub="dari realisasi" />
@@ -610,9 +617,10 @@ export function Dashboard() {
             </>
           )}
 
-          {mod === "brand" && <BrandSlide period={bp} {...packArgs} perLabel={perLabel} pack={agg?.pack} />}
+          {!sample && mod === "brand" && <BrandSlide period={bp} {...packArgs} perLabel={perLabel} pack={agg?.pack} />}
 
-          {mod === "stock" && (
+          {mod === "stock" && !stock && <Panel title="Data stok belum tersedia" note="Persediaan dan DOI tidak dihitung dari data contoh."><p className="text-sm text-muted-foreground">Hubungkan file stok depo di Data Center. Data penjualan diperlukan untuk menghitung rata-rata penjualan dan DOI.</p><button type="button" onClick={() => setMod("data")} className="mt-4 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Buka Data Center</button></Panel>}
+          {mod === "stock" && stock && (
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
                 {([["Kritis", stk.criticalN, "DOI < 15 hari", "bad"], ["Waspada", stk.watchN, "DOI 15–30 hari", "warn"], ["Aman", stk.safeN, "DOI 31–59 hari", "good"], ["Overstock", stk.overN, "DOI > 59 hari", "info"]] as const).map(([l, v, s, t]) => <Stat key={l} label={l} value={`${v} SKU`} tag={<StatusTag tone={t}>{s}</StatusTag>} />)}
@@ -621,9 +629,9 @@ export function Dashboard() {
             </>
           )}
 
-          {mod === "alerts" && <AlertsModule alerts={alerts} go={setMod} />}
+          {!sample && mod === "alerts" && <AlertsModule alerts={alerts} go={setMod} />}
 
-          {mod === "report" && (
+          {!sample && mod === "report" && (
             <ReportModule pages={NAV.filter((n) => ["overview", "sales", "outlet", "brand", "stock", "alerts"].includes(n.id)).map((n) => ({ id: n.id, label: n.label }))}
               onPrint={(m) => { setMod(m); setPrinting(true); }}
               exports={[
@@ -659,11 +667,12 @@ export function Dashboard() {
 
           {mod === "settings" && (
             <div className="grid gap-4 lg:grid-cols-2">
-              <Panel title="Profil dan akses" note="Peran melekat pada akun dan ditetapkan admin.">
+              <Panel title="Profil dan akses" note="Perspektif analisis tidak mengubah hak akses akun.">
                 <p className="text-sm font-semibold">{team.user.email}</p><p className="mt-2 font-display text-xl">{ROLES[role].label} · {ROLES[role].tag}</p><p className="mt-2 text-sm text-muted-foreground">{ROLES[role].focus}</p>
                 <p className="mt-3 text-xs text-muted-foreground">{team.admin ? "System Admin: kelola data, target resmi, konfigurasi, dan peran tim." : canEdit ? "Sales Manager: kelola data dan target resmi. Pengelolaan akun dan konfigurasi hanya untuk System Admin." : "Baca-saja: data dan target dikelola System Admin atau Sales Manager."}</p>
                 <button type="button" onClick={() => void logout()} className="mt-4 rounded-md border border-border px-3 py-2 text-sm font-semibold">Keluar akun</button>
               </Panel>
+              <Panel title="Perspektif manajemen" note="Berpindah fokus tanpa logout, tanpa mengubah filter atau data."><p className="text-sm text-muted-foreground">Aktif: {ROLES[role].label} · {ROLES[role].focus}</p><button type="button" onClick={() => setChoosingPerspective(true)} className="mt-4 rounded-md border border-border px-3 py-2 text-sm font-semibold">Switch Profile</button></Panel>
               <ProfileSettings id={team.user.id} />
               {team.admin && <TeamSettings />}
               <Panel title="Filter dan tampilan">

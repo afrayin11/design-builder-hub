@@ -15,3 +15,11 @@
 - [x] Confirmation, import validation, duplicate detection, optimistic concurrency (no accidental overwrite)
 
 - [x] Profil tambahan: nama dan preferensi yang dapat diedit sendiri
+
+## Brief principal — 30 Dec 2026
+- [x] Audit awal: satu akun admin, belum ada sumber bersama; modul dan presentasi sudah tersedia.
+- [ ] Pertahankan admin yang ada sebagai akun yusuf; jangan putus akses atau kepemilikan data.
+- [ ] Pemilihan SPV / ASM / SM dan Switch Profile tanpa perubahan izin atau filter.
+- [ ] Tipografi Space Grotesk; kondisi kosong menggantikan data contoh.
+- [ ] Login username/password dan pemulihan password; hapus OAuth setelah login baru berhasil diuji.
+- [ ] Pengujian alur baru dan audit fitur yang dipertahankan.
