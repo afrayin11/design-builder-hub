@@ -60,6 +60,25 @@ export type Database = {
           },
         ]
       }
+      dcc_login_attempts: {
+        Row: {
+          attempts: number
+          key: string
+          window_start: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempts: number
+          key: string
+          window_start?: string
+        }
+        Update: {
+          attempts?: number
+          key?: string
+          window_start?: string
+        }
+        Relationships: []
+      }
       dcc_sources: {
         Row: {
           import_id: string | null
@@ -350,6 +369,10 @@ export type Database = {
       dcc_stage_chunk: {
         Args: { _id: string; _no: number; _rows: Json }
         Returns: undefined
+      }
+      dcc_take_login_attempt: {
+        Args: { _key: string; _limit: number; _seconds: number }
+        Returns: boolean
       }
       dcc_team: {
         Args: Record<PropertyKey, never>

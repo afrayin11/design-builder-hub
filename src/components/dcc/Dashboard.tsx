@@ -10,8 +10,8 @@ import { targetPayload } from "@/lib/team-schema";
 import { ConfirmChange, type ChangeRequest } from "@/components/dcc/ConfirmChange";
 import { AuditHistory } from "@/components/dcc/AuditHistory";
 import { ProfileSettings, useProfile } from "@/components/dcc/ProfileSettings";
-import { TeamSettings } from "@/components/dcc/TeamSettings";
 import { PerspectiveSelection } from "@/components/dcc/PerspectiveSelection";
+import { WorkbookExport, type ExportTable } from "@/components/dcc/WorkbookExport";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3, Bell, CalendarClock, ChevronDown, Gauge, Info, Link2, PieChart as PieIcon, Presentation as PresentationIcon,
@@ -52,7 +52,7 @@ const CHART_COLORS = ["var(--chart-1)", "var(--chart-3)", "var(--chart-4)", "var
 type Tg = { rtd: number; rts: number }[];
 type MA = { rtdR: number; rtsR: number; rtdLY: number; rtsLY: number };
 const zeroMA = (): MA[] => Array.from({ length: 12 }, () => ({ rtdR: 0, rtsR: 0, rtdLY: 0, rtsLY: 0 }));
-const DEFAULT_TARGETS = () => monthly.map((m) => ({ rtd: m.rtdTarget, rts: m.rtsTarget }));
+const DEFAULT_TARGETS = () => monthly.map(() => ({ rtd: 0, rts: 0 }));
 
 /**
  * Monthly target / realisation / last year for one scope (the depot or one salesman).
@@ -423,11 +423,11 @@ export function Dashboard() {
     if (part) return { ...base, tone: "warn", status: "Ringkasan tersimpan", note: "Angka per hari dan outlet dari sinkronisasi sebelumnya (semua tahun); rincian SKU perlu Sync ulang." };
     return { ...base, tone: dms ? "info" : "warn", status: dms ? "Kosong" : "Belum terhubung", note: dms ? "Tidak ada sumber untuk slot ini." : "Hubungkan sumber penjualan untuk mengisi laporan." };
   };
-  const targetIsDefault = !Object.keys(scoped).length && targets.every((t, i) => t.rtd === monthly[i]!.rtdTarget && t.rts === monthly[i]!.rtsTarget);
+  const targetIsDefault = !team.targets;
   const sources: SourceStatus[] = [
     salesStatus(0), salesStatus(1),
     (syncMsg[2] ?? "").startsWith("✗") ? { name: SOURCE_NAMES[2]!, tone: "bad", status: "Gagal dimuat", count: "–", at: when(2), note: syncMsg[2]!.slice(2) }
-      : targetIsDefault ? { name: SOURCE_NAMES[2]!, tone: "warn", status: "Angka bawaan (contoh)", count: "–", at: when(2), note: "Target belum diisi atau di-sync." }
+      : targetIsDefault ? { name: SOURCE_NAMES[2]!, tone: "warn", status: "Belum tersedia", count: "–", at: when(2), note: "Target resmi belum disimpan atau di-sync. Input yang belum disimpan bukan target resmi." }
       : { name: SOURCE_NAMES[2]!, tone: "good", status: "Tersimpan", count: `${Object.keys(scoped).length} salesman + Total Depo`, at: when(2), note: targetMode === "link" ? "Dari sheet target" : "Input manual" },
     (syncMsg[3] ?? "").startsWith("✗") ? { name: SOURCE_NAMES[3]!, tone: "bad", status: "Gagal dimuat", count: "–", at: when(3), note: syncMsg[3]!.slice(2) }
       : stock ? { name: SOURCE_NAMES[3]!, tone: "good", status: "Terverifikasi", count: `${stock.length} SKU`, at: when(3), note: "File stok DMS" }
@@ -473,7 +473,7 @@ export function Dashboard() {
   const health: [string, Tone, string][] = [
     ["Target", ach == null ? "info" : ach >= 1 ? "good" : "bad", ach == null ? "Target belum diisi" : ach >= 1 ? `Tercapai ${pct(ach)}` : `Di bawah target (${pct(ach)})`],
     ["Pertumbuhan", growth == null ? "info" : growth >= 0 ? "good" : "bad", growth == null ? `Pembanding ${year - 1} belum ada` : `${growth >= 0 ? "Tumbuh" : "Turun"} ${pct(Math.abs(growth))} vs ${year - 1}`],
-    ["Stok", !stock ? "info" : stk.criticalN ? "bad" : "good", !stock ? "Data stok contoh" : stk.criticalN ? `${stk.criticalN} SKU kritis` : "Tidak ada SKU kritis"],
+    ["Stok", !stock ? "info" : stk.criticalN ? "bad" : "good", !stock ? "Data stok belum tersedia" : stk.criticalN ? `${stk.criticalN} SKU kritis` : "Tidak ada SKU kritis"],
     ["Data", fresh.tone, fresh.text],
   ];
   const blocks: Record<string, ReactNode> = {
@@ -512,8 +512,8 @@ export function Dashboard() {
     ),
     alerts: <Panel key="alerts" flush title="Perlu tindakan" note="Prioritas tertinggi lebih dulu" action={more("alerts", `Semua alert (${alerts.length})`)}>{alerts.length ? <div className="divide-y divide-border">{alerts.slice(0, 3).map((a) => <AlertCard key={a.id} a={a} go={setMod} compact />)}</div> : <Empty>Tidak ada alert pada filter ini.</Empty>}</Panel>,
     stockCritical: (
-      <Panel key="stockCritical" flush title="Stok paling mendesak" note={stock ? "DOI terendah, basis AVG 3 bulan" : "Data stok contoh"} action={more("stock", "Buka stok")}>
-        {stk.critical.length ? <ul className="divide-y divide-border">{stk.critical.slice(0, 5).map((s) => <li key={s.code} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 sm:px-5"><span className="min-w-0"><span className="block truncate text-sm font-medium">{s.name}</span><span className="font-mono text-[11px] text-muted-foreground">{s.code}</span></span><StatusTag tone="bad">{s.doi.toFixed(1)} hari</StatusTag></li>)}</ul> : <Empty>Tidak ada SKU dengan DOI di bawah 15 hari.</Empty>}
+      <Panel key="stockCritical" flush title="Stok paling mendesak" note={stock ? "DOI terendah, basis AVG 3 bulan" : "Data stok belum tersedia"} action={more("stock", "Buka stok")}>
+        {stk.critical.length ? <ul className="divide-y divide-border">{stk.critical.slice(0, 5).map((s) => <li key={s.code} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 sm:px-5"><span className="min-w-0"><span className="block truncate text-sm font-medium">{s.name}</span><span className="font-mono text-[11px] text-muted-foreground">{s.code}</span></span><StatusTag tone="bad">{s.doi.toFixed(1)} hari</StatusTag></li>)}</ul> : <Empty>{stock ? "Tidak ada SKU dengan DOI di bawah 15 hari." : "Hubungkan sumber stok untuk menilai kesehatan persediaan."}</Empty>}
       </Panel>
     ),
     outlets: (
@@ -524,6 +524,14 @@ export function Dashboard() {
   };
   const ORDER: Record<Role, string[]> = { sm: ["health", "insights", "trend", "packs", "alerts", "detail"], asm: ["ranking", "channel", "packs", "trend", "detail"], spv: ["alerts", "stockCritical", "ranking", "outlets"] };
   const exportName = (s: string) => `sosro-dcc-${s}-${year}-${String(month + 1).padStart(2, "0")}.csv`;
+  const workbookTables = useMemo<ExportTable[]>(() => [
+    { name: "Konteks", rows: [["SOSRO DCC", "Laporan operasional"], ["Periode", spanLabel], ["Perspektif", ROLES[role].label], ["Filter", filterChips.join(" · ")]] },
+    { name: "Bulanan", rows: [["Bulan", "Target", "Realisasi", "% Ach"], ...rows.map((r) => [r.month, Math.round(r.target), r.real == null ? null : Math.round(r.real), r.ach])] },
+    { name: "Salesman", rows: [["Salesman", "Channel", "Target", "Realisasi", "Gap", `Realisasi ${year - 1}`], ...repRows.map((r) => [r.name, r.channel, Math.round(r.target), Math.round(r.real), Math.round(r.real - r.target), Math.round(r.ly)])] },
+    { name: "Outlet", rows: [["Outlet", "Channel", "Realisasi", "Share %", `Realisasi ${year - 1}`], ...outlets.map((o) => [o.name, o.channel ?? "", Math.round(o.value), +(o.value / outletTotal * 100).toFixed(1), o.ly == null ? null : Math.round(o.ly)])] },
+    { name: "Kemasan", rows: [["Kategori", "Volume CTN", "Omset", "Kontribusi %", "% GWT"], ...pack.rows.map((p) => [p.cat, Math.round(p.vol), Math.round(p.val), +(p.val / pack.total * 100).toFixed(1), +(p.gwt * 100).toFixed(1)])] },
+    { name: "Alert", rows: [["Prioritas", "Kejadian", "Dampak", "Periode", "Tindakan"], ...alerts.map((a) => [a.priority, a.title, a.impact, a.period, a.action])] },
+  ], [spanLabel, role, filterChips.join(" · "), rows, repRows, outlets, outletTotal, year, pack, alerts]);
 
   if (!team.role) return <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-md"><p className="text-xs uppercase tracking-[0.2em] text-accent-gold">SOSRO DCC</p><h1 className="mt-3 font-display text-3xl">Menunggu penetapan peran</h1><p className="mt-3 text-sm text-muted-foreground">Anda sudah masuk sebagai {team.user.email}. Admin perlu menetapkan SPV, ASM, atau Sales Manager sebelum Anda dapat melihat data depo.</p><div className="mt-5 flex gap-3"><button type="button" onClick={() => void cache.invalidateQueries({ queryKey: ["dcc-team-state"] })} className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground">Periksa peran</button><button type="button" onClick={() => void logout()} className="rounded-md border border-border px-4 py-2 text-sm">Keluar akun</button></div></div></div>;
   if (choosingPerspective) return <PerspectiveSelection current={perspective} onSelect={(next) => { setPerspective(next); setChoosingPerspective(false); }} onLogout={() => void logout()} />;
@@ -632,7 +640,7 @@ export function Dashboard() {
           {!sample && mod === "alerts" && <AlertsModule alerts={alerts} go={setMod} />}
 
           {!sample && mod === "report" && (
-            <ReportModule pages={NAV.filter((n) => ["overview", "sales", "outlet", "brand", "stock", "alerts"].includes(n.id)).map((n) => ({ id: n.id, label: n.label }))}
+            <><WorkbookExport filename={`sosro-dcc-${year}-${String(month + 1).padStart(2, "0")}.xlsx`} tables={workbookTables} /><ReportModule pages={NAV.filter((n) => ["overview", "sales", "outlet", "brand", "stock", "alerts"].includes(n.id)).map((n) => ({ id: n.id, label: n.label }))}
               onPrint={(m) => { setMod(m); setPrinting(true); }}
               exports={[
                 { label: "Kinerja bulanan", note: "Target, realisasi, % pencapaian per bulan", run: () => void downloadCsv(exportName("bulanan"), [["Bulan", "Target", "Realisasi", "% Ach"], ...rows.map((r) => [r.month, Math.round(r.target), r.real == null ? null : Math.round(r.real), r.ach])]) },
@@ -640,7 +648,7 @@ export function Dashboard() {
                 { label: "Outlet teratas", note: "15 outlet, kumulatif tahun berjalan", run: () => void downloadCsv(exportName("outlet"), [["Outlet", "Channel", "Realisasi", "Share %", `Realisasi ${year - 1}`], ...outlets.map((o) => [o.name, o.channel ?? "", Math.round(o.value), +(o.value / outletTotal * 100).toFixed(1), o.ly == null ? null : Math.round(o.ly)])]) },
                 { label: "Kemasan", note: bp === "mtd" ? "Bulan berjalan" : "YTD", run: () => void downloadCsv(exportName("kemasan"), [["Kategori", "Volume CTN", "Omset", "Kontribusi %", "% GWT"], ...pack.rows.map((p) => [p.cat, Math.round(p.vol), Math.round(p.val), +(p.val / pack.total * 100).toFixed(1), +(p.gwt * 100).toFixed(1)])]) },
                 { label: "Alert bisnis", note: `${alerts.length} alert pada filter aktif`, run: () => void downloadCsv(exportName("alert"), [["Prioritas", "Kejadian", "Mengapa penting", "Dampak", "Periode", "Tindakan"], ...alerts.map((a) => [a.priority, a.title, a.why, a.impact, a.period, a.action])]) },
-              ]} />
+              ]} /></>
           )}
 
           {mod === "data" && (
@@ -674,7 +682,6 @@ export function Dashboard() {
               </Panel>
               <Panel title="Perspektif manajemen" note="Berpindah fokus tanpa logout, tanpa mengubah filter atau data."><p className="text-sm text-muted-foreground">Aktif: {ROLES[role].label} · {ROLES[role].focus}</p><button type="button" onClick={() => setChoosingPerspective(true)} className="mt-4 rounded-md border border-border px-3 py-2 text-sm font-semibold">Switch Profile</button></Panel>
               <ProfileSettings id={team.user.id} />
-              {team.admin && <TeamSettings />}
               <Panel title="Filter dan tampilan">
                 <p className="text-sm text-muted-foreground">Filter berlaku untuk semua modul dan tetap sama saat berpindah modul atau masuk Mode Presentasi.</p>
                 <ul className="mt-3 flex flex-wrap gap-1.5">{filterChips.map((f) => <li key={f} className="rounded-sm border border-border px-2 py-0.5 text-xs">{f}</li>)}</ul>

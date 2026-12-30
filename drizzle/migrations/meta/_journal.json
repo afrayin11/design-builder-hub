@@ -50,6 +50,13 @@
       "when": 1798448231488,
       "tag": "0006_dcc_duplicate_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798591725412,
+      "tag": "0007_dcc_login_attempts",
+      "breakpoints": true
     }
   ]
 }

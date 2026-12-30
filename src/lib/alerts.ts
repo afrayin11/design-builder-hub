@@ -28,7 +28,7 @@ const RANK: Record<Priority, number> = { tinggi: 0, sedang: 1, rendah: 2 };
 export function buildAlerts(x: AlertIn): Alert[] {
   const out: Alert[] = [], { fmt, period } = x;
   if (x.sample) {
-    out.push({ id: "no-sales", priority: "tinggi", module: "data", title: "Data penjualan belum terhubung", why: "Angka penjualan di layar adalah data contoh, bukan transaksi depo.", impact: "Pencapaian, ranking salesman, dan outlet belum bisa dipakai untuk keputusan.", period: "Semua periode", action: "Hubungkan sheet penjualan atau unggah CSV DMS di Data Center." });
+    out.push({ id: "no-sales", priority: "tinggi", module: "data", title: "Data penjualan belum terhubung", why: "Belum ada sumber transaksi depo untuk mengisi laporan.", impact: "Pencapaian, ranking salesman, dan outlet belum bisa dipakai untuk keputusan.", period: "Semua periode", action: "Hubungkan sheet penjualan atau unggah CSV DMS di Data Center." });
   } else {
     if (x.target > 0) {
       const ach = x.real / x.target, gap = x.real - x.target;
@@ -53,7 +53,7 @@ export function buildAlerts(x: AlertIn): Alert[] {
     if (down.length) out.push({ id: "outlet", priority: "sedang", module: "outlet", title: `${down.length} outlet teratas turun dibanding ${x.prevYear}`, why: "Outlet teratas menyumbang porsi terbesar realisasi.", impact: down.slice(0, 2).map((o) => `${o.name} −${fmt(o.ly! - o.value)}`).join(" · "), period: "Kumulatif tahun berjalan", action: "Jadwalkan kunjungan untuk memastikan penyebab penurunannya." });
   }
   if (x.stockSample) {
-    out.push({ id: "no-stock", priority: "sedang", module: "data", title: "Data stok belum terhubung", why: "Stok dan DOI di layar adalah data contoh.", impact: "SKU kritis dan overstock belum mencerminkan gudang depo.", period: "Posisi stok", action: "Hubungkan sheet stok atau unggah file stok DMS di Data Center." });
+    out.push({ id: "no-stock", priority: "sedang", module: "data", title: "Data stok belum terhubung", why: "Sumber persediaan belum tersedia untuk menghitung stok dan DOI.", impact: "SKU kritis dan overstock belum dapat dinilai.", period: "Posisi stok", action: "Hubungkan sheet stok atau unggah file stok DMS di Data Center." });
   } else {
     if (x.criticalN) out.push({ id: "critical", priority: "tinggi", module: "stock", title: `${x.criticalN} SKU kritis (DOI di bawah 15 hari)`, why: "Stok bisa habis sebelum kiriman berikutnya tiba.", impact: x.critical.slice(0, 3).map((s) => `${s.name} ${s.doi.toFixed(1)} hari`).join(" · "), period: "Posisi stok saat ini", action: "Ajukan permintaan atau percepat BDP untuk SKU tersebut." });
     if (x.overN) out.push({ id: "over", priority: "sedang", module: "stock", title: `${x.overN} SKU overstock (DOI di atas 59 hari)`, why: "Stok berlebih menahan modal dan berisiko kedaluwarsa.", impact: `Nilai stok tertahan ${fmt(x.overValue)}.`, period: "Posisi stok saat ini", action: "Tahan order SKU ini dan dorong sell-out lewat salesman." });

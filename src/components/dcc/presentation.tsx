@@ -60,7 +60,7 @@ export function headline(id: SlideId, s: Snapshot): string {
     case "performance": { const t = s.reps.filter((r) => r.target > 0), up = t.filter((r) => r.real >= r.target).length; return t.length ? `${up} dari ${t.length} salesman berada di atas target` : "Target per salesman belum diisi"; }
     case "channel": { const c = [...s.channels].sort((a, b) => b.real - a.real)[0], p = [...s.packs].sort((a, b) => b.val - a.val)[0], tot = s.channels.reduce((a, x) => a + x.real, 0); return c && p && tot ? `${c.name} menyumbang ${pct(c.real / tot)} realisasi; ${p.cat} kemasan terbesar` : "Belum ada realisasi per channel"; }
     case "pareto": return s.outlets.length ? `${Math.min(15, s.outlets.length)} outlet teratas menyumbang ${pct(cumShare(s, 15))} realisasi` : "Belum ada data outlet";
-    case "stock": return `${s.stock.criticalN} SKU kritis dan ${s.stock.overN} SKU overstock di gudang depo`;
+    case "stock": return s.stockSample ? "Data persediaan belum tersedia untuk snapshot ini" : `${s.stock.criticalN} SKU kritis dan ${s.stock.overN} SKU overstock di gudang depo`;
     case "action": { const h = s.alerts.filter((a) => a.priority === "tinggi").length; return h ? `${h} hal prioritas tinggi perlu keputusan` : "Tidak ada hal prioritas tinggi pada periode ini"; }
   }
 }
@@ -73,7 +73,7 @@ export function notes(id: SlideId, s: Snapshot): string[] {
     case "performance": { const r = byAch(s.reps).filter((x) => x.target > 0), lo = r[r.length - 1], hi = r[0]; return [hi ? `Tertinggi: ${hi.name} ${pct(hi.real / hi.target)}.` : "Target per salesman belum diisi.", lo && lo !== hi ? `Terendah: ${lo.name} ${pct(lo.real / lo.target)} — gap ${fmt(lo.target - lo.real)}.` : "", "Klik nama salesman untuk rincian bulanannya."].filter(Boolean); }
     case "channel": return [...s.packs.filter((p) => p.ly > 0 && p.gwt < 0).slice(0, 3).map((p) => `${p.cat} turun ${pct(Math.abs(p.gwt))} dibanding ${s.year - 1}.`), "Share channel dihitung dari realisasi salesman pada filter aktif."];
     case "pareto": return [`Lima outlet teratas: ${pct(cumShare(s, 5))} dari realisasi.`, "Angka outlet kumulatif tahun berjalan s/d cut-off."];
-    case "stock": return [`DOI RTD ${doi(s.stock.doiRtd)}, RTS ${doi(s.stock.doiRts)}; target DOI 45 hari.`, s.stock.overN ? `Nilai stok overstock ${fmt(s.stock.overValue)}.` : "Tidak ada SKU overstock.", s.stockSample ? "Perhatian: stok masih data contoh." : ""].filter(Boolean);
+    case "stock": return s.stockSample ? ["Hubungkan sumber stok, kemudian perbarui snapshot secara eksplisit. Tidak ada angka persediaan yang diasumsikan."] : [`DOI RTD ${doi(s.stock.doiRtd)}, RTS ${doi(s.stock.doiRts)}; target DOI 45 hari.`, s.stock.overN ? `Nilai stok overstock ${fmt(s.stock.overValue)}.` : "Tidak ada SKU overstock."].filter(Boolean);
     case "action": return [focus, "Tutup dengan penanggung jawab dan tenggat untuk tiap tindakan."];
   }
 }
@@ -195,9 +195,9 @@ export function Slide({ s, idx, step, zoom, onZoom }: { s: Snapshot; idx: number
       <div className="flex items-center justify-between text-[18px] font-semibold uppercase tracking-[0.22em]"><span className="text-accent-gold">{s.title} · {String(idx + 1).padStart(2, "0")} {meta.title}</span><span className="text-muted-foreground">{s.period}</span></div>
       <div className="mt-[18px] h-[2px] w-[96px] bg-gold" />
       <h2 key={id} className="anim-rise mt-[26px] max-w-[1360px] font-display text-[56px] font-semibold leading-[1.1]">{headline(id, s)}</h2>
-      <div key={`${id}-b`} className="anim-fade mt-[36px] min-h-0 flex-1"><Body id={id} s={s} step={step} onZoom={onZoom} /></div>
+      <div key={`${id}-b`} className="anim-fade mt-[36px] min-h-0 flex-1">{sample ? <p className="max-w-[1100px] text-[32px] leading-relaxed text-muted-foreground">Hubungkan sumber data dan perbarui snapshot untuk menampilkan analisis. Tidak ada data contoh atau angka perkiraan yang ditampilkan.</p> : <Body id={id} s={s} step={step} onZoom={onZoom} />}</div>
       <div className="mt-[18px] flex items-center justify-between gap-[24px] border-t border-border pt-[14px] text-[16px] text-muted-foreground"><span className="truncate">Snapshot {stamp(s.at)} · {s.filters.join(" · ")}</span><span className="shrink-0 tabular-nums">{idx + 1} / {s.slides.length}</span></div>
-      {sample && <span className="absolute right-[88px] top-[104px] rounded-sm border-2 border-danger px-[14px] py-[4px] text-[18px] font-bold uppercase tracking-[0.14em] text-danger">Data contoh</span>}
+      {sample && <span className="absolute right-[88px] top-[104px] rounded-sm border-2 border-danger px-[14px] py-[4px] text-[18px] font-bold uppercase tracking-[0.14em] text-danger">Belum tersedia</span>}
       {zoom && (
         <div className="anim-fade absolute inset-0 flex flex-col bg-paper px-[88px] py-[60px]">
           <button type="button" onClick={() => onZoom?.(null)} className="inline-flex items-center gap-[10px] self-start text-[20px] font-semibold text-primary"><ArrowLeft className="h-[22px] w-[22px]" aria-hidden />Kembali ke slide</button>
