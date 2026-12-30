@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize, Minimize, MonitorUp, Moon, PanelRight, RefreshCw, X } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ArrowLeft, ChevronLeft, ChevronRight, FileDown, Maximize, Minimize, MonitorUp, Moon, PanelRight, RefreshCw, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -378,6 +379,7 @@ export function Presentation({ snap, onExit, onRebuild }: { snap: Snapshot; onEx
         <button type="button" onClick={() => setCon(!con)} aria-pressed={con} aria-label="Konsol presenter" title="Konsol presenter (P)" className={cn(ib, con && "bg-primary-foreground/20 text-primary-foreground")}><PanelRight className="h-5 w-5" /></button>
         <button type="button" onClick={openAudience} aria-label="Buka layar audiens di jendela terpisah" title="Layar audiens di jendela terpisah" className={cn(ib, "hidden sm:grid")}><MonitorUp className="h-5 w-5" /></button>
         <button type="button" onClick={onRebuild} aria-label="Perbarui data dan susun ulang slide" title="Perbarui data dan susun ulang slide" className={ib}><RefreshCw className="h-5 w-5" /></button>
+        <Link to="/presentation-report" target="_blank" rel="noopener" aria-label="PDF presentasi dari snapshot" title="PDF presentasi dari snapshot" className={ib}><FileDown className="h-5 w-5" /></Link>
         <button type="button" onClick={toggleFs} aria-pressed={fs} aria-label={fs ? "Keluar layar penuh" : "Layar penuh"} title="Layar penuh (F)" className={ib}>{fs ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}</button>
         <button type="button" onClick={exit} aria-label="Keluar presentasi" title="Keluar (Esc)" className={ib}><X className="h-5 w-5" /></button>
       </div>

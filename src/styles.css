@@ -174,7 +174,13 @@
 
 /* Print / Save as PDF: landscape, chrome hidden via print:hidden, nothing clipped */
 @page { size: A4 landscape; margin: 10mm; }
+.presentation-report-page { width: min(277mm, calc(100vw - 32px)); aspect-ratio: 16 / 9; margin: 24px auto; overflow: hidden; }
+.presentation-report-canvas { width: 1600px; height: 900px; transform: scale(0.6543307087); transform-origin: top left; }
 @media print {
+  .presentation-report { background: white; }
+  .presentation-report-page { width: 277mm; height: 155.8125mm; margin: 0; break-after: page; break-inside: avoid; }
+  .presentation-report-page:last-child { break-after: auto; }
+  .presentation-report-canvas .anim-rise, .presentation-report-canvas .anim-fade { animation: none !important; }
   body { background: var(--card); }
   * { print-color-adjust: exact; }
   .sticky { position: static !important; }
